@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from wtype.theme import THEME_CHOICES
+from nickel.theme import THEME_CHOICES
 
 
 class AppearanceDialog(QDialog):
@@ -106,7 +106,7 @@ class AppearanceDialog(QDialog):
             button = QToolButton(row)
             button.setObjectName(f"{name}{'Decrease' if step < 0 else 'Increase'}")
             button.setText(text)
-            button.setProperty("wtypeIcon", "minus" if step < 0 else "plus")
+            button.setProperty("nickelIcon", "minus" if step < 0 else "plus")
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setIconSize(QSize(18, 18))
             button.setAccessibleName(

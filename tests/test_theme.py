@@ -4,7 +4,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication
 
-from wtype.theme import THEME_CHOICES, THEMES, apply_theme
+from nickel.theme import THEME_CHOICES, THEMES, apply_theme
 
 
 def test_requested_theme_families_are_available() -> None:

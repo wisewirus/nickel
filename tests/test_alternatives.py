@@ -8,10 +8,10 @@ from PySide6.QtCore import QMimeData
 from PySide6.QtGui import QTextCursor
 from PySide6.QtPdf import QPdfDocument
 
-from wtype import alternatives as drafts
-from wtype.document_service import DocumentError
-from wtype.editor import MarkdownEditor
-from wtype.pdf_export import PdfExporter
+from nickel import alternatives as drafts
+from nickel.document_service import DocumentError
+from nickel.editor import MarkdownEditor
+from nickel.pdf_export import PdfExporter
 
 
 @pytest.fixture

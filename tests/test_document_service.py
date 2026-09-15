@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from wtype.document_service import (
+from nickel.document_service import (
     DocumentEncodingError,
     DocumentService,
     ExternalChangeError,

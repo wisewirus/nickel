@@ -53,7 +53,7 @@ jobs:
       - name: Check release version
         shell: bash
         run: |
-          package_version=$(python -c "from importlib.metadata import version; print(version('wtype'))")
+          package_version=$(python -c "from importlib.metadata import version; print(version('nickel'))")
           if [[ "$RELEASE_TAG" != "v$package_version" ]]; then
             echo "Release tag $RELEASE_TAG does not match package version v$package_version."
             exit 1
@@ -69,7 +69,7 @@ jobs:
         run: python -m build
       - uses: actions/upload-artifact@v7
         with:
-          name: WType-source
+          name: Nickel-source
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -119,7 +119,7 @@ jobs:
             libgssapi-krb5-2 \
             libx11-6 \
             libxkbcommon0
-      - name: Install WType
+      - name: Install Nickel
         run: python -m pip install .
       - name: Build application
         run: |
@@ -130,41 +130,41 @@ jobs:
         shell: bash
         run: |
           version=${RELEASE_TAG#v}
-          mkdir -p package/WType release
-          install -m 0755 dist/WType.bin package/WType/WType
-          cp LICENSE README.md package/WType/
-          cp src/wtype/assets/OFL-Outfit.txt package/WType/OUTFIT-LICENSE.txt
-          cp src/wtype/assets/OFL-Vazirmatn.txt package/WType/VAZIRMATN-LICENSE.txt
-          cp src/wtype/assets/OFL-Cascadia.txt package/WType/CASCADIA-MONO-LICENSE.txt
-          tar -C package -czf "release/WType-$version-linux-${{ matrix.arch }}.tar.gz" WType
+          mkdir -p package/Nickel release
+          install -m 0755 dist/Nickel.bin package/Nickel/Nickel
+          cp LICENSE README.md package/Nickel/
+          cp src/nickel/assets/OFL-Outfit.txt package/Nickel/OUTFIT-LICENSE.txt
+          cp src/nickel/assets/OFL-Vazirmatn.txt package/Nickel/VAZIRMATN-LICENSE.txt
+          cp src/nickel/assets/OFL-Cascadia.txt package/Nickel/CASCADIA-MONO-LICENSE.txt
+          tar -C package -czf "release/Nickel-$version-linux-${{ matrix.arch }}.tar.gz" Nickel
       - name: Package Windows application
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           $version = $env:RELEASE_TAG.TrimStart("v")
-          New-Item -ItemType Directory -Force package/WType, release
-          Copy-Item dist/WType.exe package/WType/WType.exe
-          Copy-Item LICENSE, README.md package/WType/
-          Copy-Item src/wtype/assets/OFL-Outfit.txt package/WType/OUTFIT-LICENSE.txt
-          Copy-Item src/wtype/assets/OFL-Vazirmatn.txt package/WType/VAZIRMATN-LICENSE.txt
-          Copy-Item src/wtype/assets/OFL-Cascadia.txt package/WType/CASCADIA-MONO-LICENSE.txt
-          Compress-Archive -Path package/WType -DestinationPath "release/WType-$version-windows-${{ matrix.arch }}.zip"
+          New-Item -ItemType Directory -Force package/Nickel, release
+          Copy-Item dist/Nickel.exe package/Nickel/Nickel.exe
+          Copy-Item LICENSE, README.md package/Nickel/
+          Copy-Item src/nickel/assets/OFL-Outfit.txt package/Nickel/OUTFIT-LICENSE.txt
+          Copy-Item src/nickel/assets/OFL-Vazirmatn.txt package/Nickel/VAZIRMATN-LICENSE.txt
+          Copy-Item src/nickel/assets/OFL-Cascadia.txt package/Nickel/CASCADIA-MONO-LICENSE.txt
+          Compress-Archive -Path package/Nickel -DestinationPath "release/Nickel-$version-windows-${{ matrix.arch }}.zip"
       - name: Package macOS application
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           version=${RELEASE_TAG#v}
-          mkdir -p package/WType release
-          cp -R dist/WType.app package/WType/
-          cp LICENSE README.md package/WType/
-          cp src/wtype/assets/OFL-Outfit.txt package/WType/OUTFIT-LICENSE.txt
-          cp src/wtype/assets/OFL-Vazirmatn.txt package/WType/VAZIRMATN-LICENSE.txt
-          cp src/wtype/assets/OFL-Cascadia.txt package/WType/CASCADIA-MONO-LICENSE.txt
-          ditto -c -k --sequesterRsrc --keepParent package/WType \
-            "release/WType-$version-macos-${{ matrix.arch }}.zip"
+          mkdir -p package/Nickel release
+          cp -R dist/Nickel.app package/Nickel/
+          cp LICENSE README.md package/Nickel/
+          cp src/nickel/assets/OFL-Outfit.txt package/Nickel/OUTFIT-LICENSE.txt
+          cp src/nickel/assets/OFL-Vazirmatn.txt package/Nickel/VAZIRMATN-LICENSE.txt
+          cp src/nickel/assets/OFL-Cascadia.txt package/Nickel/CASCADIA-MONO-LICENSE.txt
+          ditto -c -k --sequesterRsrc --keepParent package/Nickel \
+            "release/Nickel-$version-macos-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: WType-${{ matrix.platform }}-${{ matrix.arch }}
+          name: Nickel-${{ matrix.platform }}-${{ matrix.arch }}
           path: release/*
           if-no-files-found: error
           retention-days: 7
@@ -205,5 +205,5 @@ jobs:
               --latest \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "WType $RELEASE_TAG"
+              --title "Nickel $RELEASE_TAG"
           fi

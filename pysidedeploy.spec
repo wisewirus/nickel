@@ -1,9 +1,9 @@
 [app]
 
 # Application name and project layout.
-title = WType
+title = Nickel
 project_dir = .
-input_file = src/wtype/__main__.py
+input_file = src/nickel/__main__.py
 exec_directory = dist
 project_file =
 icon =
@@ -33,7 +33,7 @@ plugins =
 
 macos.permissions =
 mode = onefile
-extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --include-data-dir=src/wtype/assets=wtype/assets
+extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --include-data-dir=src/nickel/assets=nickel/assets
 
 [buildozer]
 

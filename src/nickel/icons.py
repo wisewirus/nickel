@@ -1,4 +1,4 @@
-"""Small, theme-aware line icons for WType's native controls."""
+"""Small, theme-aware line icons for Nickel's native controls."""
 
 from __future__ import annotations
 
@@ -6,9 +6,18 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from wtype.theme import Theme
+from nickel.theme import Theme
 
 _SHAPES = {
+    "align-left": '<path d="M4 5h16 M4 10h10 M4 15h16 M4 20h10"/>',
+    "align-center": '<path d="M4 5h16 M7 10h10 M4 15h16 M7 20h10"/>',
+    "align-right": '<path d="M4 5h16 M10 10h10 M4 15h16 M10 20h10"/>',
+    "ltr": '<path d="M12 13V3h6 M16 3v10 M12 3H9a4 4 0 0 0 0 8h3 '
+           'M4 19h16 M16 15l4 4-4 4"/>',
+    "rtl": '<path d="M12 13V3h6 M16 3v10 M12 3H9a4 4 0 0 0 0 8h3 '
+           'M4 19h16 M8 15l-4 4 4 4"/>',
+    "direction-auto": '<path d="m7 13 5-10 5 10 M9 9h6 M3 19h18 '
+                      'M6 16l-3 3 3 3 M18 16l3 3-3 3"/>',
     "file": '<path d="M14 3H6a1 1 0 0 0-1 1v16h14V8z M14 3v5h5 M8 12h8 M8 16h6"/>',
     "new": '<path d="M14 3H6a1 1 0 0 0-1 1v16h14V8z M14 3v5h5 M9 14h6 M12 11v6"/>',
     "open": '<path d="M3 7V5h6l2 2h10v3 M3 10h18l-3 9H5z"/>',
@@ -78,6 +87,9 @@ def line_icon(name: str, theme: Theme) -> QIcon:
 
 
 COMMAND_ICONS = {
+    "format.align_left": "align-left", "format.align_center": "align-center",
+    "format.align_right": "align-right", "format.direction_ltr": "ltr",
+    "format.direction_rtl": "rtl", "format.direction_auto": "direction-auto",
     "file.new": "new", "file.open": "open", "file.save": "save", "file.save_as": "save",
     "file.export_pdf": "export", "file.export_active": "export",
     "edit.undo": "undo", "edit.redo": "redo", "edit.find": "search",

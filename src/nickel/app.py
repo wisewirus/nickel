@@ -3,13 +3,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
-from wtype import __version__
-from wtype.main_window import MainWindow
-from wtype.typography import (
+from nickel import __version__
+from nickel.main_window import MainWindow
+from nickel.typography import (
     BODY_FONT_FAMILIES,
     BODY_FONT_FAMILY,
     BUNDLED_FONT_FILES,
@@ -29,16 +29,27 @@ def _load_bundled_fonts() -> str:
     )
 
 
+def _migrate_legacy_settings(settings: QSettings, legacy: QSettings) -> None:
+    """Import WType preferences on the first Nickel launch only."""
+    if settings.allKeys():
+        return
+    for key in legacy.allKeys():
+        settings.setValue(key, legacy.value(key))
+    settings.sync()
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv if argv is None else argv)
-    QCoreApplication.setOrganizationName("WType")
-    QCoreApplication.setOrganizationDomain("wtype.local")
-    QCoreApplication.setApplicationName("WType")
+    QCoreApplication.setOrganizationName("Nickel")
+    QCoreApplication.setOrganizationDomain("nickel.local")
+    QCoreApplication.setApplicationName("Nickel")
     QCoreApplication.setApplicationVersion(__version__)
 
     app = QApplication(arguments)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
-    app.setApplicationDisplayName("WType")
+    app.setApplicationDisplayName("Nickel")
+    legacy_organization = "wtype.local" if sys.platform == "darwin" else "WType"
+    _migrate_legacy_settings(QSettings(), QSettings(legacy_organization, "WType"))
     application_font = QFont(_load_bundled_fonts(), 10)
     application_font.setFamilies(list(BODY_FONT_FAMILIES))
     application_font.setFixedPitch(False)

@@ -8,8 +8,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from wtype.document_service import DocumentService
-from wtype.models import DocumentSession
+from nickel.document_service import DocumentService
+from nickel.models import DocumentSession
 
 RECOVERY_SCHEMA_VERSION = 1
 
@@ -21,7 +21,9 @@ def default_recovery_directory() -> Path:
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "WType" / "recovery"
+    # Reuse existing drafts after the rename. New installations use Nickel.
+    legacy = base / "WType" / "recovery"
+    return legacy if legacy.exists() else base / "Nickel" / "recovery"
 
 
 def sys_platform() -> str:

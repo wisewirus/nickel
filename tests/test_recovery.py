@@ -1,7 +1,24 @@
 from pathlib import Path
 
-from wtype.models import DocumentSession
-from wtype.recovery import RECOVERY_SCHEMA_VERSION, RecoveryService
+from nickel.models import DocumentSession
+from nickel.recovery import RECOVERY_SCHEMA_VERSION, RecoveryService
+
+
+def test_renamed_app_finds_legacy_recovery_drafts(tmp_path, monkeypatch):
+    import nickel.recovery as recovery
+
+    monkeypatch.setattr(recovery, "sys_platform", lambda: "linux")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert recovery.default_recovery_directory() == tmp_path / "Nickel" / "recovery"
+    legacy = tmp_path / "WType" / "recovery"
+    legacy.mkdir(parents=True)
+    session = DocumentSession()
+    session.current_markdown = "Unsaved WType draft"
+    RecoveryService(legacy).save(session)
+    service = RecoveryService()
+    assert service.directory == legacy
+    assert service.pending()[0].markdown == session.current_markdown
 
 
 def test_dirty_document_round_trips_through_recovery(tmp_path: Path) -> None:

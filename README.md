@@ -1,11 +1,15 @@
-# WType
+# Nickel
 
-WType is a keyboard-first Markdown writing app for Windows, macOS, and Linux. It
+Nickel is a keyboard-first Markdown writing app for Windows, macOS, and Linux. It
 uses Python and PySide6 for a native desktop interface, visually edits Markdown,
 supports fast formatting shortcuts and input rules, keeps crash-recovery drafts,
 and exports searchable PDFs.
 
-![WType editor Equilibrium theme with blur enabled](docs/images/wtype-editor.png)
+Previously named **WType**, the project is now **Nickel** as of v0.3.0.
+Existing documents, preferences, and recovery drafts remain supported. The
+`wtype:` identifiers in saved Markdown comments are retained for compatibility.
+
+![Nickel editor with the Equilibrium theme](docs/images/nickel-editor.png)
 
 ## Features
 
@@ -21,6 +25,8 @@ and exports searchable PDFs.
 - Safe local-file writes, external-change detection, and recovery drafts.
 - Automatic left-to-right/right-to-left paragraph layout for English and
   Persian/Arabic writing.
+- Left, center, and right alignment, plus direction controls for paragraphs
+  and selected phrases in mixed Persian/English text.
 - Direct A4 PDF export with selectable text.
 - Distinct, readable typography for all six Markdown heading levels.
 - Separate writing and interface text sizes, with a live preview under
@@ -29,14 +35,14 @@ and exports searchable PDFs.
   buttons, and a clickable percentage to return to 100%.
 - Bundled Outfit typography for Latin text and Vazirmatn typography for
   Persian and Arabic across the interface, writing canvas, and PDF export.
-- System, WType Light/Dark, Tokyo Night, Catppuccin Mocha/Latte, Everforest,
+- System, Nickel Light/Dark, Tokyo Night, Catppuccin Mocha/Latte, Everforest,
   Nord, Gruvbox Dark/Light, Equilibrium, Solarized Dark/Light, and Adapta themes.
 - Adjustable background opacity and optional native blur using Windows Desktop
   Acrylic/DWM or the Wayland `ext-background-effect-v1` protocol supported by Niri.
 - Cascadia Mono code typography with subtle, theme-aware translucent gray
   backgrounds for inline code and fenced code blocks.
 
-Opacity and blur are available under **View**. On Windows, WType requests Desktop
+Opacity and blur are available under **View**. On Windows, Nickel requests Desktop
 Acrylic on current Windows 11 versions and uses composition blur as a fallback on
 compatible Windows 10 versions. On Wayland, blur works when the compositor advertises
 `ext-background-effect-v1`. On unsupported systems the setting is safely ignored.
@@ -48,11 +54,27 @@ and PDF export styling stay the same. Text sizes and zoom are remembered between
 sessions. Use **Primary + mouse wheel**, **Primary + +/−**, or **View → Zoom**.
 **Primary+Shift+0** restores 100% zoom; **Primary+0** still selects paragraph style.
 
+## Alignment and text direction
+
+Left and Right arrow keys move the cursor visually across mixed Persian/English
+text. Hold Shift while pressing an arrow to extend the selection in that direction.
+
+Use the toolbar or **Format → Alignment** to align the current paragraph or
+selected paragraphs left, center, or right. **Format → Text Direction** and the
+direction buttons apply LTR/RTL to a selected word or phrase. With no selection,
+they change the paragraph direction. **Automatic Direction** restores automatic
+paragraph direction or removes direction from the same selected phrase.
+
+Paragraph layout is saved in hidden Nickel Markdown comments; other Markdown
+readers may ignore it. Selected phrase direction uses invisible Unicode isolate
+characters, which remain in copied text and saved Markdown. PDF export preserves
+both alignment and direction.
+
 ## Paragraph alternatives
 
 Place the cursor in a paragraph (or select text within it), then choose
 **Edit → New Paragraph Alternative**, click the branch icon in the toolbar, or
-press **Primary+Alt+N**. WType keeps **Original** and selects a copy named
+press **Primary+Alt+N**. Nickel keeps **Original** and selects a copy named
 **Version 2** for you to edit. A version can grow into multiple paragraphs.
 
 Click inside a passage with alternatives, then click **Versions** above
@@ -69,11 +91,11 @@ you write. Reopen it with the branch icon in the toolbar or
 Start alternatives in prose paragraphs or headings; selecting multiple existing
 paragraphs, list items, or table cells is not supported.
 
-Normal saves and recovery drafts retain **all versions** in WType HTML comments
+Normal saves and recovery drafts retain **all versions** in Nickel HTML comments
 inside the Markdown file. Other Markdown readers normally hide those comments,
 but the inactive text is still present in the file. For sharing only the visible
 versions, use **File → Export Current Versions as Markdown…** or **Export as PDF…**.
-Keep the WType comments intact when editing the saved file in another application.
+Keep the Nickel comments intact when editing the saved file in another application.
 
 ## Download
 
@@ -81,13 +103,13 @@ Download the archive for your platform from the repository's **Releases** page:
 
 | Platform | Release archive | Run |
 |---|---|---|
-| Windows (x86-64) | `WType-<version>-windows-x86_64.zip` | Extract and open `WType.exe` |
-| macOS (Apple silicon) | `WType-<version>-macos-arm64.zip` | Extract and move `WType.app` to Applications |
-| macOS (Intel) | `WType-<version>-macos-x86_64.zip` | Extract and move `WType.app` to Applications |
-| Linux (x86-64) | `WType-<version>-linux-x86_64.tar.gz` | Extract and run `./WType` |
+| Windows (x86-64) | `Nickel-<version>-windows-x86_64.zip` | Extract and open `Nickel.exe` |
+| macOS (Apple silicon) | `Nickel-<version>-macos-arm64.zip` | Extract and move `Nickel.app` to Applications |
+| macOS (Intel) | `Nickel-<version>-macos-x86_64.zip` | Extract and move `Nickel.app` to Applications |
+| Linux (x86-64) | `Nickel-<version>-linux-x86_64.tar.gz` | Extract and run `./Nickel` |
 
 The downloadable applications are not currently code-signed. Windows and macOS
-may therefore show a security confirmation the first time WType is opened. Each
+may therefore show a security confirmation the first time Nickel is opened. Each
 release includes `SHA256SUMS.txt` so downloads can be verified.
 
 ## Run from source
@@ -98,29 +120,29 @@ Python 3.11 or newer is required.
 python -m venv .venv
 . .venv/bin/activate             # Windows: .venv\Scripts\activate
 python -m pip install -e '.[dev]'
-wtype
+nickel
 ```
 
 You can also open a file directly:
 
 ```bash
-wtype notes.md
+nickel notes.md
 ```
 
 ### Arch Linux package
 
-An AUR-ready package recipe is included in `packaging/aur`. To build and install
-it locally:
+A package recipe is included in `packaging/aur`. After the v0.3.0 tag has been
+pushed, build and install it locally:
 
 ```bash
 cd packaging/aur
 makepkg -si
-wtype-editor
+nickel-editor
 ```
 
-The package and command are named `wtype-editor` because Arch already provides
-an unrelated Wayland typing utility named `wtype`. The desktop application is
-still displayed as WType.
+The Arch package and command are named `nickel-editor`; the desktop application
+is displayed as Nickel. The recipe fetches the versioned Git tag from the
+existing GitHub repository.
 
 On Windows, the same setup can be run from PowerShell without activating the
 virtual environment:
@@ -128,7 +150,7 @@ virtual environment:
 ```powershell
 py -3 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
-.venv\Scripts\wtype.exe
+.venv\Scripts\nickel.exe
 ```
 
 ## Keyboard shortcuts
@@ -170,11 +192,15 @@ pyside6-deploy -c pysidedeploy.spec --force
 ```
 
 GitHub Actions builds all supported release archives when a version tag is
-pushed. The tag must match the version in `pyproject.toml`:
+pushed. Update the versions in `pyproject.toml` and `src/nickel/__init__.py`,
+and add release notes in `packaging/releases/v0.3.0.md`. Commit the release
+changes before creating the matching tag:
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git add -A
+git commit -m "Release Nickel v0.3.0"
+git tag -a v0.3.0 -m "Nickel v0.3.0"
+git push --atomic origin main v0.3.0
 ```
 
 The release can also be started from **Actions → Release → Run workflow** with a
@@ -184,22 +210,22 @@ GitHub Release automatically.
 
 ## License
 
-Copyright © 2026 WType contributors.
+Copyright © 2026 Nickel contributors.
 
-WType is free software distributed under the GNU General Public License,
+Nickel is free software distributed under the GNU General Public License,
 version 3 only. See [LICENSE](LICENSE) for the full terms.
 
 The bundled Outfit font is copyright © 2021 The Outfit Project Authors and is
 distributed under the SIL Open Font License 1.1. See
-`src/wtype/assets/OFL-Outfit.txt` in the source tree or `OUTFIT-LICENSE.txt` in
+`src/nickel/assets/OFL-Outfit.txt` in the source tree or `OUTFIT-LICENSE.txt` in
 a release archive for its terms.
 
 The bundled Vazirmatn font is copyright © 2015 The Vazirmatn Project Authors
 and is distributed under the SIL Open Font License 1.1. See
-`src/wtype/assets/OFL-Vazirmatn.txt` in the source tree or
+`src/nickel/assets/OFL-Vazirmatn.txt` in the source tree or
 `VAZIRMATN-LICENSE.txt` in a release archive for its terms.
 
 The bundled Cascadia Mono font is copyright © Microsoft Corporation and is
 distributed under the SIL Open Font License 1.1. See
-`src/wtype/assets/OFL-Cascadia.txt` in the source tree or
+`src/nickel/assets/OFL-Cascadia.txt` in the source tree or
 `CASCADIA-MONO-LICENSE.txt` in a release archive for its terms.

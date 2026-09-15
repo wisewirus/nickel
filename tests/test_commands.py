@@ -1,4 +1,4 @@
-from wtype.commands import COMMANDS_BY_ID, qt_shortcut
+from nickel.commands import COMMANDS_BY_ID, qt_shortcut
 
 
 def test_speed_shortcuts_are_explicit() -> None:

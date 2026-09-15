@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -15,13 +15,19 @@ from PySide6.QtGui import (
     QTextDocument,
     QTextFormat,
     QTextListFormat,
-    QTextTableFormat,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QInputDialog, QTextEdit, QWidget
 
-from wtype import alternatives
-from wtype.typography import BODY_FONT_FAMILIES, CODE_FONT_FAMILIES, HEADING_SCALES
+from nickel import alternatives, text_layout
+from nickel.tables import style_tables
+from nickel.typography import (
+    BODY_FONT_FAMILIES,
+    CODE_FONT_FAMILIES,
+    CODE_FONT_SCALE,
+    HEADING_SCALES,
+    wrap_code_blocks,
+)
 
 
 class MarkdownHighlighter(QSyntaxHighlighter):
@@ -52,11 +58,13 @@ class MarkdownHighlighter(QSyntaxHighlighter):
         self._code_background = QColor(color)
         self.rehighlight()
 
-    @staticmethod
-    def _code_font_format() -> QTextCharFormat:
+    def _code_font_format(self) -> QTextCharFormat:
         char_format = QTextCharFormat()
         char_format.setFontFixedPitch(True)
         char_format.setFontFamilies(list(CODE_FONT_FAMILIES))
+        # Imported Markdown carries an explicit code size. Override it in the
+        # view so writing-size and zoom changes apply without editing content.
+        char_format.setFontPointSize(self._base_size * CODE_FONT_SCALE)
         return char_format
 
     def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt override)
@@ -137,6 +145,7 @@ class MarkdownEditor(QTextEdit):
         editor_font = self._body_font(self.font())
         self.setFont(editor_font)
         self.document().setDefaultFont(editor_font)
+        self.document().setDefaultCursorMoveStyle(Qt.CursorMoveStyle.VisualMoveStyle)
         option = self.document().defaultTextOption()
         option.setTextDirection(Qt.LayoutDirection.LayoutDirectionAuto)
         self.document().setDefaultTextOption(option)
@@ -151,12 +160,40 @@ class MarkdownEditor(QTextEdit):
         self.selectionChanged.connect(self.format_state_changed)
 
     def configure_typography(self, font: QFont) -> None:
+        # Keep a document position on screen through reflow. A pixel scroll
+        # offset points at entirely different text after changing the font size.
+        scrollbar = self.verticalScrollBar()
+        at_top = scrollbar.value() == scrollbar.minimum()
+        anchor = self.cursorForPosition(QPoint(0, self.fontMetrics().height() // 2))
+        caret = self.textCursor()
+        preserve_caret = (
+            self.hasFocus() and self.viewport().rect().intersects(self.cursorRect(caret))
+        )
+        if preserve_caret:
+            anchor = caret
+        anchor_y = self.cursorRect(anchor).top()
+
         editor_font = self._body_font(font)
+        stylesheet = f"QTextEdit {{ font-size: {editor_font.pointSizeF():g}pt; }}"
+        if self.styleSheet() != stylesheet:
+            self.setStyleSheet(stylesheet)
         self.setFont(editor_font)
         self.document().setDefaultFont(editor_font)
         self._markdown_highlighter.set_base_size(
             max(editor_font.pointSizeF(), 1.0)
         )
+        # Rehighlighting after a font change can clear unformatted blocks'
+        # line layouts without invalidating Qt's cached block geometry. Mark
+        # the whole layout dirty so plain paragraphs and list items reflow too.
+        self.document().markContentsDirty(0, self.document().characterCount())
+        # Resolve the layout before restoring the anchor, including blocks
+        # outside the viewport that Qt would otherwise lay out lazily.
+        self.document().documentLayout().documentSize()
+        if at_top and not preserve_caret:
+            scrollbar.setValue(scrollbar.minimum())
+        else:
+            scrollbar.setValue(scrollbar.value() + self.cursorRect(anchor).top() - anchor_y)
+        self.viewport().update()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802 (Qt override)
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -192,6 +229,8 @@ class MarkdownEditor(QTextEdit):
         self._loading = True
         try:
             alternatives.load(self.document(), markdown)
+            wrap_code_blocks(self.document())
+            style_tables(self.document())
             self.document().clearUndoRedoStacks()
             self.document().setModified(False)
             cursor = self.textCursor()
@@ -207,9 +246,7 @@ class MarkdownEditor(QTextEdit):
         return alternatives.serialize(self.document())
 
     def active_markdown(self) -> str:
-        return self.document().toMarkdown(
-            QTextDocument.MarkdownFeature.MarkdownDialectGitHub
-        )
+        return text_layout.to_markdown(self.document())
 
     def insertFromMimeData(self, source: QMimeData) -> None:  # noqa: N802 (Qt override)
         """Render recognizable plain-text Markdown pasted into an empty block.
@@ -241,6 +278,9 @@ class MarkdownEditor(QTextEdit):
                 )
             else:
                 cursor.insertText(source.text())
+            wrap_code_blocks(self.document())
+            style_tables(self.document())
+            text_layout.style_lists(self.document())
             cursor.endEditBlock()
             self.setTextCursor(cursor)
             return
@@ -331,7 +371,7 @@ class MarkdownEditor(QTextEdit):
         if not cursor.hasSelection():
             cursor.insertText(url)
             cursor.movePosition(
-                QTextCursor.MoveOperation.Left,
+                QTextCursor.MoveOperation.PreviousCharacter,
                 QTextCursor.MoveMode.KeepAnchor,
                 len(url),
             )
@@ -353,6 +393,98 @@ class MarkdownEditor(QTextEdit):
         self.format_state_changed.emit()
 
     # Block formatting --------------------------------------------------
+    def set_text_alignment(self, alignment: Qt.AlignmentFlag) -> None:
+        fmt = QTextBlockFormat()
+        # Qt's default left alignment means "start" in RTL paragraphs.
+        # Word-style alignment buttons always refer to the physical page edge.
+        if alignment in (Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight):
+            alignment |= Qt.AlignmentFlag.AlignAbsolute
+        fmt.setAlignment(alignment)
+        cursor = self.textCursor()
+        cursor.mergeBlockFormat(fmt)
+        self.setTextCursor(cursor)
+        self.format_state_changed.emit()
+
+    def set_text_direction(self, direction: Qt.LayoutDirection) -> None:
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            fmt = QTextBlockFormat()
+            fmt.setLayoutDirection(direction)
+            cursor.mergeBlockFormat(fmt)
+        else:
+            # Qt does not use character-format direction for bidi layout.
+            # Unicode isolates keep selected phrases together and persist in
+            # plain Markdown, without reversing the letters within words.
+            start, end = cursor.selectionStart(), cursor.selectionEnd()
+            backwards = cursor.position() == start
+            ranges = []
+            block = self.document().findBlock(start)
+            while block.isValid() and block.position() < end:
+                left = max(start, block.position())
+                right = min(end, block.position() + block.length() - 1)
+                if left < right:
+                    ranges.append((left, right))
+                block = block.next()
+            tracked = QTextCursor(cursor)
+            cursor.beginEditBlock()
+            for left, right in reversed(ranges):
+                edit = QTextCursor(self.document())
+                # Reusing the same selection changes the existing isolate,
+                # instead of accumulating invisible wrappers on every click.
+                outer_left, outer_right = left, right
+                if self.document().characterAt(left - 1) in ("\u2066", "\u2067", "\u2068"):
+                    outer_left -= 1
+                if self.document().characterAt(right) == "\u2069":
+                    outer_right += 1
+                depth = 0
+                paired = False
+                for position in range(outer_left, outer_right):
+                    char = self.document().characterAt(position)
+                    if char in ("\u2066", "\u2067", "\u2068"):
+                        depth += 1
+                    elif char == "\u2069":
+                        depth -= 1
+                    if depth <= 0:
+                        paired = position == outer_right - 1 and char == "\u2069"
+                        break
+                if paired:
+                    edit.setPosition(outer_right - 1)
+                    edit.deleteChar()
+                    edit.setPosition(outer_left)
+                    edit.deleteChar()
+                    left, right = outer_left, outer_right - 2
+                if direction != Qt.LayoutDirection.LayoutDirectionAuto:
+                    edit.setPosition(right)
+                    edit.insertText("\u2069")
+                    edit.setPosition(left)
+                    edit.insertText("\u2067" if direction == Qt.LayoutDirection.RightToLeft
+                                    else "\u2066")
+            cursor.endEditBlock()
+            # Keep only the visible selection selected for another direction
+            # click; QTextCursor tracks UTF-16 positions through the edits.
+            start, end = tracked.selectionStart(), tracked.selectionEnd()
+            if self.document().characterAt(end - 1) == "\u2069":
+                end -= 1
+            cursor.setPosition(end if backwards else start)
+            cursor.setPosition(start if backwards else end, QTextCursor.MoveMode.KeepAnchor)
+        self.setTextCursor(cursor)
+        self.format_state_changed.emit()
+
+    def _text_direction(self) -> Qt.LayoutDirection:
+        cursor = self.textCursor()
+        stack: list[str] = []
+        for position in range(cursor.block().position(), cursor.position()):
+            char = self.document().characterAt(position)
+            if char in ("\u2066", "\u2067", "\u2068"):
+                stack.append(char)
+            elif char == "\u2069" and stack:
+                stack.pop()
+        if stack:
+            return {"\u2066": Qt.LayoutDirection.LeftToRight,
+                    "\u2067": Qt.LayoutDirection.RightToLeft,
+                    "\u2068": Qt.LayoutDirection.LayoutDirectionAuto}[stack[-1]]
+        return cursor.blockFormat().layoutDirection()
+
     def set_heading(self, level: int) -> None:
         cursor = self.textCursor()
         current_level = cursor.blockFormat().headingLevel()
@@ -401,6 +533,7 @@ class MarkdownEditor(QTextEdit):
             list_format.setStyle(style)
             list_format.setIndent(1)
             cursor.createList(list_format)
+            text_layout.style_lists(self.document())
         cursor.endEditBlock()
         self.setTextCursor(cursor)
         self.format_state_changed.emit()
@@ -458,12 +591,8 @@ class MarkdownEditor(QTextEdit):
         cursor = self.textCursor()
         if cursor.currentTable() is not None:
             return
-        table_format = QTextTableFormat()
-        table_format.setBorder(1)
-        table_format.setCellPadding(6)
-        table_format.setCellSpacing(0)
-        table_format.setHeaderRowCount(1)
-        table = cursor.insertTable(3, 3, table_format)
+        cursor.beginEditBlock()
+        table = cursor.insertTable(3, 3)
         for column in range(3):
             header_cursor = table.cellAt(0, column).firstCursorPosition()
             header_cursor.insertText(f"Column {column + 1}")
@@ -472,6 +601,8 @@ class MarkdownEditor(QTextEdit):
             QTextCursor.MoveOperation.EndOfBlock,
             QTextCursor.MoveMode.KeepAnchor,
         )
+        style_tables(self.document())
+        cursor.endEditBlock()
         self.setTextCursor(first_header)
 
     def add_table_row(self) -> None:
@@ -480,7 +611,10 @@ class MarkdownEditor(QTextEdit):
         if table is None:
             return
         cell = table.cellAt(cursor)
+        cursor.beginEditBlock()
         table.insertRows(cell.row() + 1, 1)
+        style_tables(self.document())
+        cursor.endEditBlock()
 
     def add_table_column(self) -> None:
         cursor = self.textCursor()
@@ -488,21 +622,30 @@ class MarkdownEditor(QTextEdit):
         if table is None:
             return
         cell = table.cellAt(cursor)
+        cursor.beginEditBlock()
         table.insertColumns(cell.column() + 1, 1)
+        style_tables(self.document())
+        cursor.endEditBlock()
 
     def delete_table_row(self) -> None:
         cursor = self.textCursor()
         table = cursor.currentTable()
         if table is None or table.rows() <= 2:
             return
+        cursor.beginEditBlock()
         table.removeRows(table.cellAt(cursor).row(), 1)
+        style_tables(self.document())
+        cursor.endEditBlock()
 
     def delete_table_column(self) -> None:
         cursor = self.textCursor()
         table = cursor.currentTable()
         if table is None or table.columns() <= 1:
             return
+        cursor.beginEditBlock()
         table.removeColumns(table.cellAt(cursor).column(), 1)
+        style_tables(self.document())
+        cursor.endEditBlock()
 
     # State -------------------------------------------------------------
     def format_state(self) -> dict[str, bool]:
@@ -510,7 +653,23 @@ class MarkdownEditor(QTextEdit):
         char_format = cursor.charFormat()
         block_format = cursor.blockFormat()
         current_list = cursor.currentList()
+        alignment = block_format.alignment()
+        if (
+            not alignment & Qt.AlignmentFlag.AlignAbsolute
+            and cursor.block().textDirection() == Qt.LayoutDirection.RightToLeft
+        ):
+            if alignment == Qt.AlignmentFlag.AlignLeft:
+                alignment = Qt.AlignmentFlag.AlignRight
+            elif alignment == Qt.AlignmentFlag.AlignRight:
+                alignment = Qt.AlignmentFlag.AlignLeft
+        direction = self._text_direction()
         state = {
+            "format.align_left": bool(alignment & Qt.AlignmentFlag.AlignLeft),
+            "format.align_center": bool(alignment & Qt.AlignmentFlag.AlignHCenter),
+            "format.align_right": bool(alignment & Qt.AlignmentFlag.AlignRight),
+            "format.direction_ltr": direction == Qt.LayoutDirection.LeftToRight,
+            "format.direction_rtl": direction == Qt.LayoutDirection.RightToLeft,
+            "format.direction_auto": direction == Qt.LayoutDirection.LayoutDirectionAuto,
             "format.bold": char_format.fontWeight() >= QFont.Weight.Bold,
             "format.italic": char_format.fontItalic(),
             "format.strike": char_format.fontStrikeOut(),
@@ -698,7 +857,10 @@ class MarkdownEditor(QTextEdit):
         else:
             index += 1
             if index == table.rows() * table.columns():
+                cursor.beginEditBlock()
                 table.appendRows(1)
+                style_tables(self.document())
+                cursor.endEditBlock()
         row, column = divmod(index, table.columns())
         self.setTextCursor(table.cellAt(row, column).firstCursorPosition())
         return True

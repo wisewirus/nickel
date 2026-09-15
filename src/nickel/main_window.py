@@ -35,24 +35,24 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from wtype import alternatives
-from wtype.actions import ActionRegistry
-from wtype.appearance import AppearanceDialog
-from wtype.background_effect import BackgroundEffect
-from wtype.commands import COMMAND_SPECS
-from wtype.document_service import (
+from nickel import alternatives
+from nickel.actions import ActionRegistry
+from nickel.appearance import AppearanceDialog
+from nickel.background_effect import BackgroundEffect
+from nickel.commands import COMMAND_SPECS
+from nickel.document_service import (
     DocumentError,
     DocumentService,
     ExternalChangeError,
 )
-from wtype.editor import MarkdownEditor
-from wtype.icons import COMMAND_ICONS, line_icon
-from wtype.models import DocumentSession
-from wtype.pdf_export import PdfExporter, PdfExportError
-from wtype.recovery import RecoveryRecord, RecoveryService
-from wtype.theme import THEME_CHOICES, THEMES, Theme, apply_theme, apply_theme_stylesheet
-from wtype.typography import BODY_FONT_FAMILIES
-from wtype.widgets import ElidedLabel, SmoothSlider
+from nickel.editor import MarkdownEditor
+from nickel.icons import COMMAND_ICONS, line_icon
+from nickel.models import DocumentSession
+from nickel.pdf_export import PdfExporter, PdfExportError
+from nickel.recovery import RecoveryRecord, RecoveryService
+from nickel.theme import THEME_CHOICES, THEMES, Theme, apply_theme, apply_theme_stylesheet
+from nickel.typography import BODY_FONT_FAMILIES
+from nickel.widgets import ElidedLabel, SmoothSlider
 
 
 class MainWindow(QMainWindow):
@@ -93,7 +93,6 @@ class MainWindow(QMainWindow):
         editor_font = QFont(self.pdf_exporter.preferred_editor_font(), 12)
         editor_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         self.editor.configure_typography(editor_font)
-        self.editor.setMaximumWidth(920)
         self.editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.find_bar = self._create_find_bar()
@@ -146,7 +145,7 @@ class MainWindow(QMainWindow):
         open_button.clicked.connect(self.open_document)
         save_button = QPushButton("Save", header)
         save_button.setObjectName("saveButton")
-        save_button.setProperty("wtypeIcon", "save")
+        save_button.setProperty("nickelIcon", "save")
         save_button.setIconSize(QSize(16, 16))
         save_button.clicked.connect(self.save_document)
         self.appearance_button = self._icon_button("settings", "Appearance", header)
@@ -157,18 +156,14 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(save_button)
         outer.addWidget(header)
         outer.addWidget(self._create_alternatives_bar())
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(self.editor, 8)
-        row.addStretch(1)
-        outer.addLayout(row, 1)
+        outer.addWidget(self.editor, 1)
         outer.addWidget(self.find_bar)
         return shell
 
     @staticmethod
     def _icon_button(name: str, label: str, parent: QWidget) -> QToolButton:
         button = QToolButton(parent)
-        button.setProperty("wtypeIcon", name)
+        button.setProperty("nickelIcon", name)
         button.setText(label)
         button.setToolTip(label)
         button.setAccessibleName(label)
@@ -188,7 +183,7 @@ class MainWindow(QMainWindow):
                 shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
                 action.setToolTip(action.text() + (f" ({shortcut})" if shortcut else ""))
         for button in self.findChildren(QAbstractButton):
-            name = button.property("wtypeIcon")
+            name = button.property("nickelIcon")
             if isinstance(name, str) and name in icons:
                 button.setIcon(icons[name])
         self.document_icon.setPixmap(icons["file"].pixmap(QSize(22, 22)))
@@ -207,7 +202,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.current_alternative_label, 1)
         self.choose_alternative_button = QPushButton("Choose version…", self.alternatives_bar)
         self.choose_alternative_button.setObjectName("chooseAlternativeButton")
-        self.choose_alternative_button.setProperty("wtypeIcon", "versions")
+        self.choose_alternative_button.setProperty("nickelIcon", "versions")
         self.choose_alternative_button.setIconSize(QSize(16, 16))
         self.choose_alternative_button.setToolTip("See every version and choose which one to use")
         self.alternatives_menu = QMenu(self.choose_alternative_button)
@@ -383,6 +378,24 @@ class MainWindow(QMainWindow):
             "format.numbered_list": self.editor.toggle_numbered_list,
             "format.blockquote": self.editor.toggle_blockquote,
             "format.code_block": self.editor.toggle_code_block,
+            "format.align_left": partial(
+                self.editor.set_text_alignment, Qt.AlignmentFlag.AlignLeft
+            ),
+            "format.align_center": partial(
+                self.editor.set_text_alignment, Qt.AlignmentFlag.AlignHCenter
+            ),
+            "format.align_right": partial(
+                self.editor.set_text_alignment, Qt.AlignmentFlag.AlignRight
+            ),
+            "format.direction_ltr": partial(
+                self.editor.set_text_direction, Qt.LayoutDirection.LeftToRight
+            ),
+            "format.direction_rtl": partial(
+                self.editor.set_text_direction, Qt.LayoutDirection.RightToLeft
+            ),
+            "format.direction_auto": partial(
+                self.editor.set_text_direction, Qt.LayoutDirection.LayoutDirectionAuto
+            ),
             "insert.table": self.editor.insert_table,
             "insert.horizontal_rule": self.editor.insert_horizontal_rule,
             "table.add_row": self.editor.add_table_row,
@@ -438,6 +451,14 @@ class MainWindow(QMainWindow):
         )
 
         insert_menu = menu_bar.addMenu("&Insert")
+        alignment_menu = format_menu.addMenu("Alignment")
+        self._add_actions(
+            alignment_menu, "format.align_left", "format.align_center", "format.align_right"
+        )
+        direction_menu = format_menu.addMenu("Text Direction")
+        self._add_actions(
+            direction_menu, "format.direction_ltr", "format.direction_rtl", "format.direction_auto"
+        )
         self._add_actions(insert_menu, "insert.table", "insert.horizontal_rule")
         table_menu = insert_menu.addMenu("Table")
         self._add_actions(
@@ -480,7 +501,7 @@ class MainWindow(QMainWindow):
         self.opacity_slider.setPageStep(10)
         self.opacity_slider.setValue(100)
         self.opacity_slider.setMinimumWidth(150)
-        self.opacity_slider.setToolTip("Set the opacity of WType's background surfaces")
+        self.opacity_slider.setToolTip("Set the opacity of Nickel's background surfaces")
         self.opacity_value = QLabel("100%", opacity_control)
         self.opacity_value.setObjectName("opacityValue")
         self.opacity_value.setMinimumWidth(38)
@@ -493,7 +514,7 @@ class MainWindow(QMainWindow):
         self.opacity_slider.sliderReleased.connect(self._apply_opacity)
 
         self.blur_action = QAction("Background Blur", self, checkable=True)
-        self.blur_action.setToolTip("Blur the desktop behind WType")
+        self.blur_action.setToolTip("Blur the desktop behind Nickel")
         self.blur_action.setStatusTip("Use native background blur when supported")
         self.blur_action.toggled.connect(self.set_blur_enabled)
         view_menu.addAction(self.blur_action)
@@ -511,7 +532,7 @@ class MainWindow(QMainWindow):
         toolbar.setIconSize(QSize(18, 18))
         extension = toolbar.findChild(QToolButton, "qt_toolbar_ext_button")
         if extension is not None:
-            extension.setProperty("wtypeIcon", "more")
+            extension.setProperty("nickelIcon", "more")
             extension.setAccessibleName("More formatting tools")
             extension.setToolTip("More formatting tools")
             extension.setIconSize(QSize(12, 12))
@@ -538,6 +559,12 @@ class MainWindow(QMainWindow):
             add(command_id)
         toolbar.addSeparator()
         for command_id in ("format.bullet_list", "format.numbered_list", "format.blockquote"):
+            add(command_id)
+        toolbar.addSeparator()
+        for command_id in ("format.align_left", "format.align_center", "format.align_right"):
+            add(command_id)
+        toolbar.addSeparator()
+        for command_id in ("format.direction_ltr", "format.direction_rtl", "format.direction_auto"):
             add(command_id)
         toolbar.addSeparator()
         add("format.link")
@@ -746,7 +773,7 @@ class MainWindow(QMainWindow):
     def _resolve_external_change(self, path: Path) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("File changed outside WType")
+        box.setWindowTitle("File changed outside Nickel")
         box.setText(f"{path.name} was changed by another application.")
         box.setInformativeText("Choose how to protect your work.")
         reload_button = box.addButton("Reload from Disk", QMessageBox.ButtonRole.AcceptRole)
@@ -806,7 +833,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Recovery draft found")
-        box.setText(f"WType found unsaved work for {source_name}.")
+        box.setText(f"Nickel found unsaved work for {source_name}.")
         box.setInformativeText("Restore it in the editor or discard the recovery draft?")
         restore = box.addButton("Restore", QMessageBox.ButtonRole.AcceptRole)
         discard = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
@@ -938,7 +965,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Keyboard shortcuts",
-            "<h3>WType keyboard shortcuts</h3><table>" + "".join(rows) + "</table>",
+            "<h3>Nickel keyboard shortcuts</h3><table>" + "".join(rows) + "</table>",
         )
 
     def _close_transient_ui(self) -> None:
@@ -982,7 +1009,7 @@ class MainWindow(QMainWindow):
 
     def _update_window_state(self) -> None:
         marker = "*" if self.session.dirty else ""
-        self.setWindowTitle(f"{marker}{self.session.display_name} — WType")
+        self.setWindowTitle(f"{marker}{self.session.display_name} — Nickel")
         self.document_title.setText(self.session.display_name)
         self.document_title.setToolTip(str(self.session.path or self.session.display_name))
         self.document_state.setText(
@@ -1070,11 +1097,7 @@ class MainWindow(QMainWindow):
         font.setFamilies(list(BODY_FONT_FAMILIES))
         font.setPointSizeF(self.writing_font_size * self.zoom_percent / 100)
         font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        stylesheet = f"QTextEdit#editor {{ font-size: {font.pointSizeF():g}pt; }}"
-        if self.editor.styleSheet() != stylesheet:
-            self.editor.setStyleSheet(stylesheet)
         self.editor.configure_typography(font)
-        self.editor.setMaximumWidth(round(920 * self.zoom_percent / 100))
 
     def set_writing_font_size(self, size: int) -> None:
         self.writing_font_size = max(9, min(32, size))

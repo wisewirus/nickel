@@ -3,10 +3,54 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtGui import QColor, QFont, QTextCursor, QTextFormat
+from PySide6.QtGui import QColor, QFont, QTextCursor, QTextDocument, QTextFormat
 
-from wtype.editor import MarkdownEditor
-from wtype.typography import BODY_FONT_FAMILY, CODE_FONT_FAMILY
+from nickel.editor import MarkdownEditor
+from nickel.typography import BODY_FONT_FAMILY, CODE_FONT_FAMILY
+
+
+@pytest.mark.parametrize("paste", [False, True])
+def test_long_code_wraps_without_scrolling_prose_sideways(
+    qtbot, qapp, paste: bool,
+) -> None:  # type: ignore[no-untyped-def]
+    editor = MarkdownEditor()
+    qtbot.addWidget(editor)
+    editor.resize(500, 400)
+    editor.show()
+    code = "    client[API client / future storefront] --> api[Django REST Framework]"
+    markdown = f"# Architecture\n\n```mermaid\nflowchart LR\n{code}\n```\n\nFollowing prose.\n"
+    reference = QTextDocument()
+    reference.setMarkdown(markdown, QTextDocument.MarkdownFeature.MarkdownDialectGitHub)
+    if paste:
+        clipboard = QMimeData()
+        clipboard.setText(markdown)
+        editor.insertFromMimeData(clipboard)
+    else:
+        editor.set_markdown(markdown)
+
+    for width, size in ((500, 12), (350, 24)):
+        editor.resize(width, 400)
+        editor.configure_typography(QFont("Sans Serif", size))
+        qapp.processEvents()
+        assert editor.horizontalScrollBar().maximum() == 0
+        assert editor.horizontalScrollBar().value() == 0
+        block = editor.document().begin().next().next()
+        assert block.text() == code
+        assert block.layout().lineCount() > 1
+        assert editor.markdown() == reference.toMarkdown(
+            QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+        )
+
+    if paste:
+        editor.undo()
+        assert editor.toPlainText() == ""
+        editor.redo()
+        qapp.processEvents()
+        assert editor.horizontalScrollBar().maximum() == 0
+        assert code in editor.markdown()
+    else:
+        assert not editor.document().isModified()
+        assert not editor.document().isUndoAvailable()
 
 
 def test_plain_text_stays_proportional_with_monospace_application_font(
@@ -176,6 +220,7 @@ def test_insert_table_and_tab_at_last_cell_adds_row(qtbot) -> None:  # type: ign
     table = editor.textCursor().currentTable()
     assert table is not None
     assert (table.rows(), table.columns()) == (3, 3)
+    original = editor.document().toHtml()
 
     editor.setTextCursor(table.cellAt(2, 2).firstCursorPosition())
     qtbot.keyClick(editor, Qt.Key.Key_Tab)
@@ -183,6 +228,11 @@ def test_insert_table_and_tab_at_last_cell_adds_row(qtbot) -> None:  # type: ign
     assert table.rows() == 4
     assert "|Column 1|Column 2|Column 3|" in editor.markdown()
     assert "|--------|--------|--------|" in editor.markdown()
+    editor.undo()
+    assert table.rows() == 3
+    assert editor.document().toHtml() == original
+    editor.redo()
+    assert table.rows() == 4
 
 
 def test_horizontal_rule_preserves_existing_paragraph(qtbot) -> None:  # type: ignore[no-untyped-def]

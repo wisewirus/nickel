@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QMarginsF, Qt
+from PySide6.QtCore import QMarginsF
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -11,19 +11,21 @@ from PySide6.QtGui import (
     QPageLayout,
     QPageSize,
     QTextBlock,
+    QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextFormat,
-    QTextTable,
-    QTextTableFormat,
 )
 from PySide6.QtPrintSupport import QPrinter
 
-from wtype.typography import (
+from nickel import text_layout
+from nickel.tables import style_tables
+from nickel.typography import (
     ARABIC_FONT_FAMILY,
     BODY_FONT_FAMILIES,
     CODE_FONT_FAMILIES,
+    CODE_FONT_SCALE,
     HEADING_SCALES,
 )
 
@@ -88,7 +90,7 @@ class PdfExporter:
             QPageLayout.Unit.Millimeter,
         )
         printer.setDocName(destination.stem)
-        printer.setCreator("WType")
+        printer.setCreator("Nickel")
 
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -101,10 +103,7 @@ class PdfExporter:
     def _print_document(self, markdown: str, title: str) -> QTextDocument:
         document = QTextDocument()
         self._configure_document(document, title)
-        document.setMarkdown(
-            markdown,
-            QTextDocument.MarkdownFeature.MarkdownDialectGitHub,
-        )
+        text_layout.set_markdown(document, markdown)
         self._style_document(document)
         return document
 
@@ -128,6 +127,7 @@ class PdfExporter:
 
     def _style_document(self, document: QTextDocument) -> None:
         code_font = QFont(self.preferred_code_font(), 10)
+        code_font.setPointSizeF(document.defaultFont().pointSizeF() * CODE_FONT_SCALE)
         code_font.setFamilies(list(self.CODE_FONTS))
         code_font.setFixedPitch(True)
         code_background = QColor(128, 128, 128, 24)
@@ -135,7 +135,6 @@ class PdfExporter:
         while block.isValid():
             cursor = QTextCursor(block)
             block_format = block.blockFormat()
-            block_format.setLayoutDirection(Qt.LayoutDirection.LayoutDirectionAuto)
             heading = block_format.headingLevel()
             is_code_block = block_format.hasProperty(
                 QTextFormat.Property.BlockCodeFence
@@ -147,6 +146,9 @@ class PdfExporter:
                     QTextFormat.PageBreakFlag.PageBreak_Auto
                 )
             elif is_code_block:
+                # Markdown code disables wrapping for horizontal scrolling.
+                # Printed lines must wrap to stay inside the page instead.
+                block_format.setNonBreakableLines(False)
                 previous = block.previous()
                 following = block.next()
                 block_format.setTopMargin(
@@ -155,9 +157,12 @@ class PdfExporter:
                 block_format.setBottomMargin(
                     8 if not self._is_code_block(following) else 0
                 )
-                block_format.setLeftMargin(10)
-                block_format.setRightMargin(10)
-                block_format.setTextIndent(8)
+                block_format.setLeftMargin(18)
+                block_format.setRightMargin(18)
+                block_format.setTextIndent(0)
+                block_format.setLineHeight(
+                    115, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
+                )
                 block_format.setBackground(code_background)
             elif block_format.intProperty(QTextFormat.Property.BlockQuoteLevel):
                 block_format.setLeftMargin(18)
@@ -191,7 +196,8 @@ class PdfExporter:
             block = block.next()
 
         self._style_font_families(document)
-        self._style_tables(document)
+        text_layout.style_lists(document)
+        style_tables(document, for_print=True)
 
     def _style_font_families(self, document: QTextDocument) -> None:
         # Override families inherited from pasted text without disturbing weight,
@@ -253,18 +259,3 @@ class PdfExporter:
             code_format.setFont(code_font)
             code_format.setBackground(background)
             cursor.mergeCharFormat(code_format)
-
-    @staticmethod
-    def _style_tables(document: QTextDocument) -> None:
-        frames = list(document.rootFrame().childFrames())
-        while frames:
-            frame = frames.pop()
-            frames.extend(frame.childFrames())
-            if not isinstance(frame, QTextTable):
-                continue
-            table_format = QTextTableFormat(frame.format())
-            table_format.setBorder(0.75)
-            table_format.setCellPadding(5)
-            table_format.setCellSpacing(0)
-            table_format.setHeaderRowCount(1)
-            frame.setFormat(table_format)

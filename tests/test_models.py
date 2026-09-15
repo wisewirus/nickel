@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from wtype.models import DiskFingerprint, DocumentSession
+from nickel.models import DiskFingerprint, DocumentSession
 
 
 def test_document_session_dirty_lifecycle() -> None:

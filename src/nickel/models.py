@@ -16,7 +16,7 @@ class DiskFingerprint:
 
 @dataclass(slots=True)
 class DocumentSession:
-    """Mutable state for the single document shown by WType."""
+    """Mutable state for the single document shown by Nickel."""
 
     document_id: str = field(default_factory=lambda: str(uuid4()))
     path: Path | None = None

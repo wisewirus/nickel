@@ -15,10 +15,10 @@ from PySide6.QtGui import (
 )
 from PySide6.QtPdf import QPdfDocument
 
-from wtype.app import _load_bundled_fonts
-from wtype.editor import MarkdownEditor
-from wtype.pdf_export import PdfExporter
-from wtype.typography import ARABIC_FONT_FAMILY, BODY_FONT_FAMILY, CODE_FONT_FAMILY
+from nickel.app import _load_bundled_fonts
+from nickel.editor import MarkdownEditor
+from nickel.pdf_export import PdfExporter
+from nickel.typography import ARABIC_FONT_FAMILY, BODY_FONT_FAMILY, CODE_FONT_FAMILY
 
 
 @pytest.mark.parametrize("source_kind", ["markdown", "editor", "command"])
@@ -112,6 +112,45 @@ def test_pdf_code_uses_cascadia_and_gray_box(qapp) -> None:  # type: ignore[no-u
     assert code_block.blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence)
     assert 0 < code_block.blockFormat().background().color().alpha() < 255
     assert CODE_FONT_FAMILY in code_block.begin().fragment().charFormat().fontFamilies()
+
+
+@pytest.mark.parametrize("from_editor", [False, True])
+def test_pdf_long_code_stays_on_page_and_continues_across_pages(
+    qtbot, tmp_path: Path, from_editor: bool
+) -> None:  # type: ignore[no-untyped-def]
+    long_token = "abcdefghij" * 40
+    lines = ["    " + "value " * 80 + "END_OF_LONG_LINE", long_token]
+    lines.extend(f"print('CODE_LINE_{index:03d}')" for index in range(100))
+    markdown = "```python\n" + "\n".join(lines) + "\n```\n\nAFTER_CODE"
+    destination = tmp_path / "long-code.pdf"
+    exporter = PdfExporter()
+    if from_editor:
+        editor = MarkdownEditor()
+        qtbot.addWidget(editor)
+        editor.set_markdown(markdown)
+        original = editor.document().toHtml()
+        exporter.export_document(editor.document(), destination)
+        assert editor.document().toHtml() == original
+    else:
+        exporter.export(markdown, destination)
+
+    pdf = QPdfDocument()
+    assert pdf.load(str(destination)) == QPdfDocument.Error.None_
+    assert pdf.pageCount() > 1
+    pages = []
+    for page in range(pdf.pageCount()):
+        selection = pdf.getAllText(page)
+        bounds = selection.boundingRectangle()
+        size = pdf.pagePointSize(page)
+        assert 0 <= bounds.left() < bounds.right() <= size.width()
+        assert 0 <= bounds.top() < bounds.bottom() <= size.height()
+        pages.append(selection.text())
+    extracted = "".join("\n".join(pages).split())
+    assert "END_OF_LONG_LINE" in extracted
+    assert long_token in extracted
+    for index in range(100):
+        assert f"CODE_LINE_{index:03d}" in extracted
+    assert "AFTER_CODE" in extracted
 
 
 def test_pdf_source_document_preserves_mixed_styles_inside_rtl_text(

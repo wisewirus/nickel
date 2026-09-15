@@ -2,6 +2,6 @@
 # nuitka-project-if: {OS} == "Windows":
 #    nuitka-project: --windows-console-mode=disable
 
-from wtype.app import main
+from nickel.app import main
 
 raise SystemExit(main())

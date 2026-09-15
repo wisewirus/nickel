@@ -4,7 +4,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, Qt
 
-from wtype.widgets import SmoothSlider
+from nickel.widgets import SmoothSlider
 
 
 @pytest.mark.parametrize("reversed_track", [False, True])

@@ -20,10 +20,14 @@ from PySide6.QtGui import (
     QTextFrameFormat,
 )
 
-from wtype.document_service import DocumentError
+from nickel import text_layout
+from nickel.document_service import DocumentError
+from nickel.tables import style_tables
+from nickel.typography import wrap_code_blocks
 
 PROPERTY = int(QTextFormat.Property.UserProperty) + 101
 DIALECT = QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+# Keep the original on-disk identifiers compatible with WType documents.
 _OPEN = re.compile(
     r"^<!-- wtype:alternatives:v1 ([a-f0-9]{32}) ([A-Za-z0-9+/=]+) -->[ \t]*$",
     re.MULTILINE,
@@ -123,7 +127,7 @@ def _selection_markdown(cursor: QTextCursor) -> str:
     fmt = cursor.document().findBlock(cursor.selectionStart()).blockFormat()
     fmt.setObjectIndex(first.blockFormat().objectIndex())
     first.setBlockFormat(fmt)
-    return document.toMarkdown(DIALECT)
+    return text_layout.to_markdown(document)
 
 
 def _set_passage(frame: QTextFrame, value: Passage) -> None:
@@ -135,7 +139,9 @@ def _set_passage(frame: QTextFrame, value: Passage) -> None:
 def replace_contents(frame: QTextFrame, markdown: str) -> None:
     parsed = QTextDocument()
     parsed.setDefaultFont(frame.document().defaultFont())
-    parsed.setMarkdown(markdown, DIALECT)
+    text_layout.set_markdown(parsed, markdown)
+    wrap_code_blocks(parsed)
+    style_tables(parsed)
     cursor = contents(frame)
     cursor.removeSelectedText()
     cursor.setBlockFormat(QTextBlockFormat())
@@ -264,7 +270,7 @@ def serialize(document: QTextDocument) -> str:
         if frame.frameFormat().hasProperty(PROPERTY)
     ]
     if not frames:
-        return document.toMarkdown(DIALECT)
+        return text_layout.to_markdown(document)
     pieces: list[str] = []
     position = 0
     for frame in frames:
@@ -320,14 +326,22 @@ def load(document: QTextDocument, markdown: str) -> None:
     ):
         raise DocumentError("This file contains an unsupported or damaged paragraph alternative.")
     if not seen:
-        document.setMarkdown(markdown, DIALECT)
+        text_layout.set_markdown(document, markdown)
         return
     document.clear()
     cursor = QTextCursor(document)
     for text, stored_passage in parts:
         if stored_passage is None:
             if text.strip():
-                cursor.insertMarkdown(text, DIALECT)
+                parsed = QTextDocument()
+                text_layout.set_markdown(parsed, text)
+                cursor.insertFragment(QTextDocumentFragment(parsed))
+                first = QTextCursor(document.findBlock(
+                    cursor.position() - parsed.characterCount() + 1
+                ))
+                fmt = parsed.begin().blockFormat()
+                fmt.setObjectIndex(first.blockFormat().objectIndex())
+                first.setBlockFormat(fmt)
         else:
             frame = cursor.insertFrame(QTextFrameFormat())
             replace_contents(frame, text)

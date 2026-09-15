@@ -54,6 +54,21 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("format.numbered_list", "Numbered List", ("Primary+Shift+7",), True),
     CommandSpec("format.blockquote", "Blockquote", ("Primary+Shift+Q",), True),
     CommandSpec("format.code_block", "Code Block", ("Primary+Shift+C",), True),
+    CommandSpec("format.align_left", "Align Left", ("Primary+L",), True),
+    CommandSpec("format.align_center", "Align Center", ("Primary+Shift+M",), True),
+    CommandSpec("format.align_right", "Align Right", ("Primary+R",), True),
+    CommandSpec(
+        "format.direction_ltr", "Left-to-Right", checkable=True,
+        status_tip="Set selected text direction, or paragraph direction without a selection",
+    ),
+    CommandSpec(
+        "format.direction_rtl", "Right-to-Left", checkable=True,
+        status_tip="Set selected text direction, or paragraph direction without a selection",
+    ),
+    CommandSpec(
+        "format.direction_auto", "Automatic Direction", checkable=True,
+        status_tip="Restore automatic direction for the paragraph or selected phrase",
+    ),
     CommandSpec("insert.table", "Insert Table", ("Primary+T",)),
     CommandSpec("insert.horizontal_rule", "Horizontal Rule", ("Primary+Shift+H",)),
     CommandSpec("table.add_row", "Add Row Below"),

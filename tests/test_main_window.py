@@ -8,9 +8,139 @@ from PySide6.QtCore import QPoint, QRect, QSettings, Qt, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QLabel, QLineEdit, QToolButton
 
-from wtype import alternatives
-from wtype.main_window import MainWindow
-from wtype.recovery import RecoveryService
+from nickel import alternatives
+from nickel.main_window import MainWindow
+from nickel.recovery import RecoveryService
+from nickel.typography import CODE_FONT_FAMILY
+
+
+def test_editor_uses_window_width_at_every_zoom(
+    qtbot, qapp, tmp_path: Path, monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    settings = QSettings(str(tmp_path / "width.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
+    window = MainWindow()
+    window.recovery_service = RecoveryService(tmp_path / "recovery")
+    qtbot.addWidget(window)
+    window.resize(1400, 820)
+    window.show()
+    for zoom in (50, 100, 200):
+        window.set_zoom(zoom)
+        qapp.processEvents()
+        margins = window.editor_shell_layout.contentsMargins()
+        assert window.editor.width() == (
+            window.centralWidget().width() - margins.left() - margins.right()
+        )
+        assert window.editor.width() > 920
+
+
+@pytest.mark.parametrize("position", ["top", "reading", "typing", "typing_top"])
+def test_zoom_keeps_visible_content_in_place(
+    qtbot, qapp, tmp_path: Path, monkeypatch, position: str,
+) -> None:  # type: ignore[no-untyped-def]
+    settings = QSettings(str(tmp_path / "anchor.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
+    window = MainWindow()
+    window.recovery_service = RecoveryService(tmp_path / "recovery")
+    qtbot.addWidget(window)
+    window.show()
+    editor = window.editor
+    editor.set_markdown("\n\n".join(
+        f"## Section {index}\n\n"
+        + "A paragraph with **bold** and `inline code`. " * 12
+        + "\n\n```python\n" + "long_code_line " * 20 + "\n```\n\n"
+        + "| Name | Value |\n|---|---|\n| Key | Some text |"
+        for index in range(30)
+    ))
+    markdown = editor.markdown()
+    window.session.saved_markdown = markdown
+    editor.document().setModified(False)
+    qapp.processEvents()
+    scrollbar = editor.verticalScrollBar()
+    anchor = editor.document().find("Section 1" if position == "typing_top" else "Section 15")
+    anchor.setPosition(anchor.selectionStart())
+    if position in {"reading", "typing"}:
+        scrollbar.setValue(scrollbar.value() + editor.cursorRect(anchor).top())
+    if position.startswith("typing"):
+        editor.setTextCursor(anchor)
+        if position == "typing":
+            scrollbar.setValue(scrollbar.value() - 80)
+        editor.setFocus()
+    else:
+        window.zoom_slider.setFocus()
+    qapp.processEvents()
+    anchor_y = editor.cursorRect(anchor).top()
+    selection = (editor.textCursor().position(), editor.textCursor().anchor())
+
+    for zoom in (150, 200, 50, 125, 100):
+        window.zoom_slider.setValue(zoom)
+        qapp.processEvents()
+        if position == "top":
+            assert scrollbar.value() == 0
+        else:
+            if position != "typing_top":
+                assert abs(editor.cursorRect(anchor).top() - anchor_y) <= 1
+            assert editor.viewport().rect().intersects(editor.cursorRect(anchor))
+        assert editor.horizontalScrollBar().maximum() == 0
+        assert editor.markdown() == markdown
+        assert not editor.document().isModified()
+        assert not editor.document().isUndoAvailable()
+        assert (editor.textCursor().position(), editor.textCursor().anchor()) == selection
+
+    window.session.current_markdown = window.session.saved_markdown
+
+
+def test_zoom_slider_keeps_all_paragraphs_and_list_items_laid_out(
+    qtbot, qapp, tmp_path: Path, monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    settings = QSettings(str(tmp_path / "layout.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
+    window = MainWindow()
+    window.recovery_service = RecoveryService(tmp_path / "recovery")
+    qtbot.addWidget(window)
+    window.show()
+    editor = window.editor
+    # Include unformatted blocks between headings and inline code, extending
+    # beyond the viewport to exercise Qt's lazy document layout.
+    editor.set_markdown("\n\n".join(
+        f"## Section {index}\n\n"
+        "| Endpoint | Access | Behavior |\n|---|---|---|\n"
+        "| `POST /orders/` | Owner | Create an order |\n\n"
+        "## Verification\n\nImplementation tests must cover:\n\n"
+        + "\n".join(f"- Test case {item}: " + "Plain list text. " * 6 for item in range(8))
+        + "\n\nRun concurrency tests using separate database connections.\n\n"
+        + "Implementation follows the documented sequence. " * 6
+        + "\n\n## Acceptance checklist\n\n"
+        + "\n".join(f"- [x] Requirement {item} is documented." for item in range(6))
+        + "\n- [ ] Resolve remaining `provider` details.\n\n"
+        + "Sections can be revised using `@SOL` directions."
+        for index in range(20)
+    ))
+    markdown = editor.markdown()
+    window.session.saved_markdown = markdown
+    editor.document().setModified(False)
+    qapp.processEvents()
+    editor.verticalScrollBar().setValue(editor.verticalScrollBar().maximum())
+    window.zoom_slider.setFocus()
+
+    for zoom in (110, 150, 200, 50, 125, 100):
+        window.zoom_slider.setSliderDown(True)
+        window.zoom_slider.setValue(zoom)
+        # Check a live drag update, then the final update on release.
+        qtbot.waitUntil(lambda: not window._zoom_timer.isActive())
+        window.zoom_slider.setSliderDown(False)
+        qapp.processEvents()
+        layout = editor.document().documentLayout()
+        layout.documentSize()
+        block = editor.document().begin()
+        while block.isValid():
+            if block.text():
+                assert layout.blockBoundingRect(block).height() > 0, block.text()
+                assert block.layout().lineCount() > 0, block.text()
+            block = block.next()
+        assert editor.markdown() == markdown
+        assert not editor.document().isModified()
+        assert not editor.document().isUndoAvailable()
 
 
 def test_primary_shortcuts_drive_formatting_and_table(
@@ -66,7 +196,7 @@ def test_text_sizes_and_zoom_preserve_content_selection_and_undo(
     qtbot, qapp, tmp_path: Path, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "type.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     window.recovery_service = RecoveryService(tmp_path / "recovery")
     qtbot.addWidget(window)
@@ -98,6 +228,16 @@ def test_text_sizes_and_zoom_preserve_content_selection_and_undo(
     assert window.editor.document().defaultFont().pointSizeF() == 24
     assert window.editor.font().pointSizeF() == 24
     assert window.editor.heading_point_size(1) == 48
+    for block in (
+        window.editor.document().begin().next(),
+        window.editor.document().begin().next().next(),
+    ):
+        code_sizes = [
+            item.format.fontPointSize() for item in block.layout().formats()
+            if CODE_FONT_FAMILY in item.format.fontFamilies()
+        ]
+        assert code_sizes
+        assert all(size == pytest.approx(24 * 10 / 11) for size in code_sizes)
     assert window.find_input.font().pointSize() == 14
     assert window.menuBar().font().pointSize() == 14
     assert window.document_stats.font().pointSize() == 14
@@ -137,7 +277,7 @@ def test_appearance_font_inputs_resize_with_interface_text(
     qtbot, qapp, tmp_path: Path, monkeypatch, window_state: str
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "sizing.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     window.recovery_service = RecoveryService(tmp_path / "recovery")
     qtbot.addWidget(window)
@@ -202,7 +342,7 @@ def test_status_messages_replace_document_stats(
     qtbot, qapp, tmp_path: Path, monkeypatch, before_show: bool
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "status.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     window.recovery_service = RecoveryService(tmp_path / "recovery")
     qtbot.addWidget(window)
@@ -232,7 +372,7 @@ def test_zoom_shortcuts_wheel_and_bounds(
     settings.setValue("appearance/writing_font_size", "invalid")
     settings.setValue("appearance/interface_font_size", 200)
     settings.setValue("appearance/zoom_percent", -50)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     window.recovery_service = RecoveryService(tmp_path / "recovery")
     qtbot.addWidget(window)
@@ -272,7 +412,7 @@ def test_paragraph_alternatives_ui_save_recovery_and_export(
     qtbot, qapp, tmp_path: Path, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "alternatives.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     qtbot.addWidget(window)
     window.recovery_service = RecoveryService(tmp_path / "recovery")
@@ -300,7 +440,7 @@ def test_paragraph_alternatives_ui_save_recovery_and_export(
     window.alternatives_menu.actions()[1].trigger()
     assert "Another opening." in window.editor.toPlainText()
     monkeypatch.setattr(
-        "wtype.main_window.QInputDialog.getText", lambda *args, **kwargs: ("Direct", True)
+        "nickel.main_window.QInputDialog.getText", lambda *args, **kwargs: ("Direct", True)
     )
     window._rename_alternative()
     assert window.current_alternative_label.text() == "Current: Direct"
@@ -331,7 +471,7 @@ def test_paragraph_alternatives_ui_save_recovery_and_export(
 
     exported = tmp_path / "shared.md"
     monkeypatch.setattr(
-        "wtype.main_window.QFileDialog.getSaveFileName",
+        "nickel.main_window.QFileDialog.getSaveFileName",
         lambda *args, **kwargs: (str(exported), ""),
     )
     window.export_active_markdown()
@@ -354,7 +494,7 @@ def test_choose_version_menu_can_jump_to_any_draft_without_removing_others(
     qtbot, qapp, tmp_path: Path, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "version-menu.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     qtbot.addWidget(window)
     monkeypatch.setattr(window, "_maybe_save_changes", lambda: True)
@@ -405,7 +545,7 @@ def test_open_damaged_alternatives_keeps_current_document(
     qtbot, tmp_path: Path, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "damaged.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     qtbot.addWidget(window)
     window.recovery_service = RecoveryService(tmp_path / "recovery")
@@ -428,7 +568,7 @@ def test_alternatives_can_close_reopen_and_finish_without_losing_text(
     qtbot, qapp, tmp_path: Path, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     settings = QSettings(str(tmp_path / "dismiss.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     qtbot.addWidget(window)
     monkeypatch.setattr(window, "_maybe_save_changes", lambda: True)
@@ -470,7 +610,7 @@ def test_slider_drags_coalesce_updates_and_skip_full_theme(
     from unittest.mock import Mock
 
     settings = QSettings(str(tmp_path / "sliders.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("wtype.main_window.QSettings", lambda: settings)
+    monkeypatch.setattr("nickel.main_window.QSettings", lambda: settings)
     window = MainWindow()
     window.recovery_service = RecoveryService(tmp_path / "recovery")
     qtbot.addWidget(window)

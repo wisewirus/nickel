@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QWidget
 
-from wtype.commands import COMMAND_SPECS, qt_shortcut
+from nickel.commands import COMMAND_SPECS, qt_shortcut
 
 
 class ActionRegistry:

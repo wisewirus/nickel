@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from wtype.models import DiskFingerprint
+from nickel.models import DiskFingerprint
 
 
 class DocumentError(RuntimeError):
@@ -19,14 +19,14 @@ class DocumentEncodingError(DocumentError):
 
 @dataclass(slots=True)
 class ExternalChangeError(DocumentError):
-    """Raised when saving would overwrite a version changed outside WType."""
+    """Raised when saving would overwrite a version changed outside Nickel."""
 
     path: Path
     expected: DiskFingerprint | None
     current: DiskFingerprint | None
 
     def __str__(self) -> str:
-        return f"{self.path.name} changed outside WType"
+        return f"{self.path.name} changed outside Nickel"
 
 
 class DocumentService:

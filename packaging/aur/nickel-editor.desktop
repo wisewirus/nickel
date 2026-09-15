@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=WType
+Name=Nickel
 GenericName=Markdown Editor
 Comment=Write and edit Markdown documents
-Exec=wtype-editor %f
-TryExec=wtype-editor
+Exec=nickel-editor %f
+TryExec=nickel-editor
 Icon=accessories-text-editor
 Terminal=false
 Categories=Utility;TextEditor;

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
-from wtype.typography import BODY_FONT_FAMILIES
+from nickel.typography import BODY_FONT_FAMILIES
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +37,7 @@ class Theme:
 THEMES: dict[str, Theme] = {
     "light": Theme(
         "light",
-        "WType Light",
+        "Nickel Light",
         False,
         "#f4f5f7",
         "#eceef2",
@@ -101,7 +101,7 @@ THEMES: dict[str, Theme] = {
     ),
     "dark": Theme(
         "dark",
-        "WType Dark",
+        "Nickel Dark",
         True,
         "#15171b",
         "#1c1f25",

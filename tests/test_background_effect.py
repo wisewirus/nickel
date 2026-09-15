@@ -8,7 +8,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QWidget
 
-from wtype.background_effect import (
+from nickel.background_effect import (
     BackgroundEffect,
     _AccentPolicy,
     _WindowCompositionAttributeData,

@@ -3,14 +3,14 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "wtype"
-version = "0.2.1"
+name = "nickel"
+version = "0.3.0"
 description = "A keyboard-first, cross-platform Markdown writing app"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
-authors = [{ name = "WType contributors" }]
+authors = [{ name = "Nickel contributors" }]
 keywords = ["editor", "markdown", "pyside6", "writing"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -36,13 +36,13 @@ dev = [
 ]
 
 [project.gui-scripts]
-wtype = "wtype.app:main"
+nickel = "nickel.app:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
 
 [tool.setuptools.package-data]
-wtype = ["assets/*.ttf", "assets/*.txt", "assets/*.svg"]
+nickel = ["assets/*.ttf", "assets/*.txt", "assets/*.svg"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -61,4 +61,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src/wtype"]
+files = ["src/nickel"]
