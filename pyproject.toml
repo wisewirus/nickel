@@ -30,7 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "mypy>=1.15",
-  "PySide6-Addons>=6.8,<7",
+  "PySide6-Pdf>=6.12,<7",
   "pytest>=8.3",
   "pytest-qt>=4.4",
   "ruff>=0.11",
