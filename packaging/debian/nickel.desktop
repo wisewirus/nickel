@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Nickel
+GenericName=Markdown Editor
+Comment=Write and edit Markdown documents
+Exec=nickel %f
+TryExec=nickel
+Icon=nickel
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=Markdown;Writing;Editor;Text;
+MimeType=text/markdown;text/plain;
+StartupNotify=true

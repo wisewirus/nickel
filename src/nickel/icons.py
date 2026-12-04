@@ -9,6 +9,12 @@ from PySide6.QtSvg import QSvgRenderer
 from nickel.theme import Theme
 
 _SHAPES = {
+    "outline": '<path d="M9 5h12 M9 12h12 M9 19h12"/>'
+               '<circle cx="4" cy="5" r="1"/><circle cx="4" cy="12" r="1"/>'
+               '<circle cx="4" cy="19" r="1"/>',
+    "write": '<path d="m16 3 5 5-12 12-6 1 1-6z M13 6l5 5 M3 21h18"/>',
+    "help": '<circle cx="12" cy="12" r="9"/>'
+            '<path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5 M12 17h.01"/>',
     "align-left": '<path d="M4 5h16 M4 10h10 M4 15h16 M4 20h10"/>',
     "align-center": '<path d="M4 5h16 M7 10h10 M4 15h16 M7 20h10"/>',
     "align-right": '<path d="M4 5h16 M10 10h10 M4 15h16 M10 20h10"/>',
@@ -63,16 +69,16 @@ _SHAPES = {
 }
 
 
-def line_icon(name: str, theme: Theme) -> QIcon:
+def line_icon(name: str, theme: Theme, *, color: str | None = None) -> QIcon:
     result = QIcon()
-    for mode, state, color in (
-        (QIcon.Mode.Normal, QIcon.State.Off, theme.text),
+    for mode, state, stroke in (
+        (QIcon.Mode.Normal, QIcon.State.Off, color or theme.text),
         (QIcon.Mode.Normal, QIcon.State.On, theme.accent),
         (QIcon.Mode.Disabled, QIcon.State.Off, theme.muted),
     ):
         svg = (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
-            f'fill="none" stroke="{color}" stroke-width="1.7" '
+            f'fill="none" stroke="{stroke}" stroke-width="1.7" '
             f'stroke-linecap="round" stroke-linejoin="round">{_SHAPES[name]}</svg>'
         )
         pixmap = QPixmap(48, 48)
@@ -99,6 +105,8 @@ COMMAND_ICONS = {
     "format.bullet_list": "bullets", "format.numbered_list": "numbers",
     "format.blockquote": "quote", "format.link": "link", "format.paragraph": "type",
     "insert.table": "table", "insert.horizontal_rule": "rule",
+    "table.align_left": "align-left", "table.align_center": "align-center",
+    "table.align_right": "align-right",
     "table.add_row": "row", "table.add_column": "column",
     "table.delete_row": "trash", "table.delete_column": "trash",
     "view.zoom_in": "plus", "view.zoom_out": "minus",

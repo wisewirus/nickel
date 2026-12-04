@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QKeyEvent,
     QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPalette,
     QSyntaxHighlighter,
+    QTextBlock,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextDocumentFragment,
     QTextFormat,
     QTextListFormat,
     QWheelEvent,
@@ -20,13 +25,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QInputDialog, QTextEdit, QWidget
 
 from nickel import alternatives, text_layout
-from nickel.tables import style_tables
+from nickel.tables import TABLE_ALIGNMENTS, fix_imported_table_headers, style_tables
 from nickel.typography import (
     BODY_FONT_FAMILIES,
     CODE_FONT_FAMILIES,
     CODE_FONT_SCALE,
     HEADING_SCALES,
-    wrap_code_blocks,
+    set_code_block_padding,
+    style_code_blocks,
 )
 
 
@@ -71,7 +77,7 @@ class MarkdownHighlighter(QSyntaxHighlighter):
         block = self.currentBlock()
         block_format = block.blockFormat()
         if block_format.hasProperty(QTextFormat.Property.BlockCodeFence):
-            self.setFormat(0, len(text), self._code_font_format())
+            self.setFormat(0, block.length() - 1, self._code_font_format())
             return
 
         iterator = block.begin()
@@ -96,7 +102,7 @@ class MarkdownHighlighter(QSyntaxHighlighter):
             )
             if self._color is not None:
                 heading_format.setForeground(self._color)
-            self.setFormat(0, len(text), heading_format)
+            self.setFormat(0, block.length() - 1, heading_format)
 
 
 class MarkdownEditor(QTextEdit):
@@ -150,6 +156,8 @@ class MarkdownEditor(QTextEdit):
         option.setTextDirection(Qt.LayoutDirection.LayoutDirectionAuto)
         self.document().setDefaultTextOption(option)
         self._code_background = QColor(128, 128, 128, 28)
+        self._code_ranges: list[tuple[QTextBlock, QTextBlock]] = []
+        self._search_matches: list[QTextCursor] = []
         self._markdown_highlighter = MarkdownHighlighter(
             self.document(),
             max(self.font().pointSizeF(), 1.0),
@@ -228,8 +236,11 @@ class MarkdownEditor(QTextEdit):
     def set_markdown(self, markdown: str) -> None:
         self._loading = True
         try:
+            self._code_ranges.clear()
+            self._search_matches.clear()
+            self.setExtraSelections([])
             alternatives.load(self.document(), markdown)
-            wrap_code_blocks(self.document())
+            style_code_blocks(self.document())
             style_tables(self.document())
             self.document().clearUndoRedoStacks()
             self.document().setModified(False)
@@ -256,6 +267,9 @@ class MarkdownEditor(QTextEdit):
         pasted into the middle of an existing paragraph.
         """
 
+        if source.hasText() and self._is_code_block():
+            self.textCursor().insertText(source.text())
+            return
         if source.hasText() and self._looks_like_markdown(source.text()):
             cursor = self.textCursor()
             cursor.beginEditBlock()
@@ -272,15 +286,17 @@ class MarkdownEditor(QTextEdit):
             if cursor.hasSelection():
                 cursor.removeSelectedText()
             if not cursor.block().text():
-                cursor.insertMarkdown(
-                    source.text(),
-                    QTextDocument.MarkdownFeature.MarkdownDialectGitHub,
-                )
+                parsed = QTextDocument()
+                parsed.setDefaultFont(self.document().defaultFont())
+                # Normalize the table frames before the fragment enters the undo group.
+                parsed.setMarkdown(source.text(), text_layout.DIALECT)
+                fix_imported_table_headers(parsed)
+                style_code_blocks(parsed)
+                style_tables(parsed)
+                text_layout.style_lists(parsed)
+                cursor.insertFragment(QTextDocumentFragment(parsed))
             else:
                 cursor.insertText(source.text())
-            wrap_code_blocks(self.document())
-            style_tables(self.document())
-            text_layout.style_lists(self.document())
             cursor.endEditBlock()
             self.setTextCursor(cursor)
             return
@@ -295,33 +311,74 @@ class MarkdownEditor(QTextEdit):
         )
 
     def _on_text_changed(self) -> None:
-        self._refresh_code_block_backgrounds()
         if not self._loading:
+            self._refresh_code_block_backgrounds()
             self.markdown_changed.emit(self.markdown())
 
     def _refresh_code_block_backgrounds(self) -> None:
         selections: list[QTextEdit.ExtraSelection] = []
-        block = self.document().begin()
+        document = self.document()
+        ranges: list[tuple[QTextBlock, QTextBlock]] = []
+        block = document.begin()
         while block.isValid():
             if block.blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence):
-                selection = QTextEdit.ExtraSelection()
-                selection.cursor = QTextCursor(block)
-                selection.format.setBackground(self._code_background)
-                selection.format.setProperty(
-                    QTextFormat.Property.FullWidthSelection,
-                    True,
-                )
-                selections.append(selection)
+                if (
+                    ranges and ranges[-1][1] == block.previous()
+                    and document.characterAt(block.position() - 1) == "\u2029"
+                ):
+                    ranges[-1] = ranges[-1][0], block
+                else:
+                    ranges.append((block, block))
             block = block.next()
-        for frame in self.document().rootFrame().childFrames():
+        if self._code_ranges or ranges:
+            self._code_ranges = ranges
+            self.viewport().update()
+        for frame in document.rootFrame().childFrames():
             if frame.frameFormat().hasProperty(alternatives.PROPERTY):
                 selection = QTextEdit.ExtraSelection()
                 selection.cursor = alternatives.contents(frame)
                 selection.format.setBackground(QColor(128, 128, 128, 18))
                 selections.append(selection)
+        for match in self._search_matches:
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = match
+            selection.format.setBackground(self.palette().color(QPalette.ColorRole.Highlight))
+            selection.format.setForeground(self.palette().color(QPalette.ColorRole.HighlightedText))
+            selections.append(selection)
         self.setExtraSelections(selections)
 
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 (Qt override)
+        if self._code_ranges:
+            painter = QPainter(self.viewport())
+            painter.setClipRect(event.rect())
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._code_background)
+            area = QRectF(event.rect())
+            layout = self.document().documentLayout()
+            x = -self.horizontalScrollBar().value()
+            y = -self.verticalScrollBar().value()
+            for first, last in self._code_ranges:
+                rect = layout.blockBoundingRect(first)
+                if rect.top() + y - 2 > area.bottom():
+                    continue
+                rect.setBottom(layout.blockBoundingRect(last).bottom())
+                block_format = first.blockFormat()
+                rect.adjust(0, -2, block_format.leftMargin() + block_format.rightMargin(), 2)
+                rect.translate(x, y)
+                if rect.intersects(area):
+                    painter.drawRoundedRect(rect, 9, 9)
+            painter.end()
+        super().paintEvent(event)
+
+    def set_search_matches(self, matches: list[QTextCursor]) -> None:
+        """Highlight search results without changing document formatting or undo."""
+        self._search_matches = [QTextCursor(match) for match in matches]
+        self._refresh_code_block_backgrounds()
+
     def _on_cursor_changed(self) -> None:
+        if self._loading:
+            return
         self.format_state_changed.emit()
         self.table_state_changed.emit(self.textCursor().currentTable() is not None)
 
@@ -503,6 +560,8 @@ class MarkdownEditor(QTextEdit):
         cursor = self.textCursor()
         block_format = cursor.blockFormat()
         block_format.setHeadingLevel(0)
+        if block_format.hasProperty(QTextFormat.Property.BlockCodeFence):
+            set_code_block_padding(block_format, False)
         block_format.clearProperty(QTextFormat.Property.BlockCodeFence)
         block_format.clearProperty(QTextFormat.Property.BlockCodeLanguage)
         block_format.clearProperty(QTextFormat.Property.BlockQuoteLevel)
@@ -557,8 +616,9 @@ class MarkdownEditor(QTextEdit):
             block_format.clearProperty(QTextFormat.Property.BlockCodeFence)
             block_format.clearProperty(QTextFormat.Property.BlockCodeLanguage)
         else:
-            block_format.setProperty(QTextFormat.Property.BlockCodeFence, "```")
+            block_format.setProperty(QTextFormat.Property.BlockCodeFence, "`")
             block_format.setProperty(QTextFormat.Property.BlockCodeLanguage, "")
+        set_code_block_padding(block_format, not enabled)
         cursor.setBlockFormat(block_format)
         self._markdown_highlighter.rehighlightBlock(cursor.block())
         self._refresh_code_block_backgrounds()
@@ -587,6 +647,16 @@ class MarkdownEditor(QTextEdit):
         self.setTextCursor(cursor)
 
     # Tables ------------------------------------------------------------
+    def set_table_alignment(self, alignment: Qt.AlignmentFlag) -> None:
+        table = self.textCursor().currentTable()
+        if table is None:
+            return
+        table_format = table.format()
+        if table_format.alignment() != alignment:
+            table_format.setAlignment(alignment)
+            table.setFormat(table_format)
+        self.format_state_changed.emit()
+
     def insert_table(self) -> None:
         cursor = self.textCursor()
         if cursor.currentTable() is not None:
@@ -692,6 +762,12 @@ class MarkdownEditor(QTextEdit):
         }
         for level in range(1, 7):
             state[f"format.h{level}"] = block_format.headingLevel() == level
+        table = cursor.currentTable()
+        table_alignment = None
+        if table is not None:
+            table_alignment = table.format().alignment() or Qt.AlignmentFlag.AlignLeft
+        for key, alignment in TABLE_ALIGNMENTS.items():
+            state[f"table.align_{key}"] = table_alignment == alignment
         return state
 
     # Keyboard input rules ---------------------------------------------
@@ -714,11 +790,17 @@ class MarkdownEditor(QTextEdit):
             return
 
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            marker = self.textCursor().block().text().strip()
-            if marker == "```":
-                self._convert_marker_to_code_block()
+            cursor = self.textCursor()
+            marker = cursor.block().text().strip()
+            fence = cursor.blockFormat().stringProperty(QTextFormat.Property.BlockCodeFence)
+            if (
+                not cursor.hasSelection()
+                and re.fullmatch(r"`{3,}|~{3,}", marker)
+                and (not fence or marker[0] == fence[0])
+            ):
+                self._convert_code_fence(cursor, marker[0], closing=bool(fence))
                 return
-            if marker == "---":
+            if not cursor.hasSelection() and not fence and marker == "---":
                 self._convert_marker_to_horizontal_rule()
                 return
 
@@ -812,15 +894,19 @@ class MarkdownEditor(QTextEdit):
             self._input_rule_just_applied = True
             return
 
-    def _convert_marker_to_code_block(self) -> None:
-        cursor = self.textCursor()
+    def _convert_code_fence(self, cursor: QTextCursor, fence: str, *, closing: bool) -> None:
         cursor.beginEditBlock()
-        cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+        cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
-        block_format = cursor.blockFormat()
-        block_format.setProperty(QTextFormat.Property.BlockCodeFence, "```")
-        block_format.setProperty(QTextFormat.Property.BlockCodeLanguage, "")
+        block_format = QTextBlockFormat()
+        if not closing:
+            block_format.setProperty(QTextFormat.Property.BlockCodeFence, fence)
+            block_format.setProperty(QTextFormat.Property.BlockCodeLanguage, "")
+            set_code_block_padding(block_format, True)
         cursor.setBlockFormat(block_format)
+        cursor.setCharFormat(QTextCharFormat())
+        self.setCurrentCharFormat(QTextCharFormat())
         cursor.endEditBlock()
         self.setTextCursor(cursor)
         self._markdown_highlighter.rehighlightBlock(cursor.block())

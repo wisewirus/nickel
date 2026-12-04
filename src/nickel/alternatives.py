@@ -23,7 +23,7 @@ from PySide6.QtGui import (
 from nickel import text_layout
 from nickel.document_service import DocumentError
 from nickel.tables import style_tables
-from nickel.typography import wrap_code_blocks
+from nickel.typography import style_code_blocks
 
 PROPERTY = int(QTextFormat.Property.UserProperty) + 101
 DIALECT = QTextDocument.MarkdownFeature.MarkdownDialectGitHub
@@ -32,27 +32,6 @@ _OPEN = re.compile(
     r"^<!-- wtype:alternatives:v1 ([a-f0-9]{32}) ([A-Za-z0-9+/=]+) -->[ \t]*$",
     re.MULTILINE,
 )
-
-
-def _outside_fences(markdown: str) -> str:
-    """Mask code fences without changing offsets into the original Markdown."""
-    lines = []
-    fence = ""
-    for line in markdown.splitlines(keepends=True):
-        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
-        if fence:
-            lines.append(re.sub(r"[^\r\n]", " ", line))
-            if (
-                match and match[1][0] == fence[0]
-                and len(match[1]) >= len(fence) and not match[2].strip()
-            ):
-                fence = ""
-        elif match:
-            fence = match[1]
-            lines.append(re.sub(r"[^\r\n]", " ", line))
-        else:
-            lines.append(line)
-    return "".join(lines)
 
 
 @dataclass
@@ -137,12 +116,12 @@ def _set_passage(frame: QTextFrame, value: Passage) -> None:
 
 
 def replace_contents(frame: QTextFrame, markdown: str) -> None:
-    parsed = QTextDocument()
-    parsed.setDefaultFont(frame.document().defaultFont())
-    text_layout.set_markdown(parsed, markdown)
-    wrap_code_blocks(parsed)
-    style_tables(parsed)
     cursor = contents(frame)
+    parsed = QTextDocument()
+    parsed.setDefaultFont(cursor.document().defaultFont())
+    text_layout.set_markdown(parsed, markdown)
+    style_code_blocks(parsed)
+    style_tables(parsed)
     cursor.removeSelectedText()
     cursor.setBlockFormat(QTextBlockFormat())
     cursor.setCharFormat(QTextCharFormat())
@@ -257,6 +236,8 @@ def _unwrap(frame: QTextFrame) -> QTextCursor:
     start = QTextCursor(cursor)
     start.setKeepPositionOnInsert(True)
     cursor.insertFragment(fragment)
+    # Pin the start only while restoring the paragraph, not while the user types.
+    start.setKeepPositionOnInsert(False)
     start.clearSelection()
     first_format.setObjectIndex(start.blockFormat().objectIndex())
     start.setBlockFormat(first_format)
@@ -298,7 +279,7 @@ def load(document: QTextDocument, markdown: str) -> None:
     parts: list[tuple[str, Passage | None]] = []
     position = 0
     seen: set[str] = set()
-    searchable = _outside_fences(markdown)
+    searchable = text_layout.outside_fences(markdown)
     for match in _OPEN.finditer(searchable):
         if match.start() < position:
             continue
@@ -321,7 +302,7 @@ def load(document: QTextDocument, markdown: str) -> None:
         position = match.end() + closing.end()
     parts.append((markdown[position:], None))
     if any(
-        re.search(r"^<!-- wtype:alternatives:", _outside_fences(text), re.MULTILINE)
+        re.search(r"^<!-- wtype:alternatives:", text_layout.outside_fences(text), re.MULTILINE)
         for text, value in parts if value is None
     ):
         raise DocumentError("This file contains an unsupported or damaged paragraph alternative.")

@@ -237,7 +237,7 @@ def test_pdf_embeds_body_code_and_persian_fonts(
 ) -> None:  # type: ignore[no-untyped-def]
     _load_bundled_fonts()
     markdown = (
-        "# Heading\n\nOutfit body **bold** and `inline_code`.\n\n"
+        "# Heading\n\nBody text **bold** and `inline_code`.\n\n"
         "سلام دنیا\n\n```\nprint('Hello')\n```\n"
     )
     exporter = PdfExporter()
@@ -250,13 +250,17 @@ def test_pdf_embeds_body_code_and_persian_fonts(
         exporter.export(markdown, destination)
 
     data = destination.read_bytes()
-    for font in (b"Outfit-Regular", b"Outfit-Bold", b"CascadiaMono-Regular", b"Vazirmatn-Regular"):
+    for font in (
+        b"GoogleSans18pt-Regular", b"GoogleSans18pt-Bold", b"CascadiaMono-Regular",
+        b"Vazirmatn-Regular",
+    ):
         assert font in data
     assert b"/FontFile2" in data
     pdf = QPdfDocument()
     assert pdf.load(str(destination)) == QPdfDocument.Error.None_
     extracted = pdf.getAllText(0).text()
-    assert "Outfit body" in extracted
-    assert "سلام دنیا" in extracted
+    assert "Body text" in extracted
+    # PDFium can return an RTL run in visual order on a mixed-script page.
+    assert "سلام دنیا" in extracted or "دنیا سلام" in extracted
     assert "inline_code" in extracted
     assert "print" in extracted

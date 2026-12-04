@@ -5,9 +5,41 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle, QStyle, QStyleOption, QWidget
 
 from nickel.typography import BODY_FONT_FAMILIES
+
+
+class MaterialStyle(QProxyStyle):
+    """Provide native widget behavior for Nickel's Material styling."""
+
+    def polish(
+        self, target: QApplication | QWidget | QPalette | Qt.GlobalColor | QColor, /
+    ) -> None:
+        super().polish(target)
+        if isinstance(target, QMenu):
+            target.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            target.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+            target.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+
+    def pixelMetric(  # noqa: N802
+        self, metric: QStyle.PixelMetric, option: QStyleOption | None = None,
+        widget: QWidget | None = None,
+    ) -> int:
+        if metric == QStyle.PixelMetric.PM_ToolBarExtensionExtent:
+            return 36
+        return super().pixelMetric(metric, option, widget)
+
+
+def _blend(base: str, tint: str, amount: float) -> str:
+    first, second = QColor(base), QColor(tint)
+    return QColor(*(
+        round(a + (b - a) * amount)
+        for a, b in zip(
+            (first.red(), first.green(), first.blue()),
+            (second.red(), second.green(), second.blue()), strict=True,
+        )
+    )).name()
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +60,28 @@ class Theme:
     selected_text: str
 
     @property
+    def primary_container(self) -> str:
+        return _blend(self.surface, self.accent, 0.24 if self.dark else 0.16)
+
+    @property
+    def surface_container(self) -> str:
+        return _blend(self.window, self.accent, 0.07 if self.dark else 0.05)
+
+    @property
+    def surface_container_high(self) -> str:
+        return _blend(self.window, self.accent, 0.12 if self.dark else 0.09)
+
+    @property
+    def on_primary(self) -> str:
+        # Pick the higher-contrast foreground for every bundled accent.
+        accent = QColor(self.accent)
+        channels = [value / 255 for value in (accent.red(), accent.green(), accent.blue())]
+        linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+                  for value in channels]
+        luminance = sum(a * b for a, b in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+        return "#ffffff" if luminance < 0.179 else "#141218"
+
+    @property
     def code_background(self) -> QColor:
         if self.dark:
             return QColor(192, 192, 192, 28)
@@ -39,17 +93,17 @@ THEMES: dict[str, Theme] = {
         "light",
         "Nickel Light",
         False,
-        "#f4f5f7",
-        "#eceef2",
-        "#ffffff",
-        "#ffffff",
-        "#20242c",
-        "#687080",
-        "#d9dde5",
-        "#5667e8",
-        "#4556d6",
-        "#cfd6ff",
-        "#171a21",
+        "#f8f5fc",
+        "#f0eaf5",
+        "#fffbff",
+        "#fffbff",
+        "#211c2b",
+        "#655d70",
+        "#d8d0e2",
+        "#6750a4",
+        "#59438f",
+        "#e8def8",
+        "#291d41",
     ),
     "catppuccin-latte": Theme(
         key="catppuccin-latte",
@@ -103,17 +157,17 @@ THEMES: dict[str, Theme] = {
         "dark",
         "Nickel Dark",
         True,
-        "#15171b",
-        "#1c1f25",
-        "#252932",
-        "#1a1d23",
-        "#e8eaf0",
-        "#9ca3b3",
-        "#343945",
-        "#8da2fb",
-        "#a7b7ff",
-        "#3d4f82",
-        "#ffffff",
+        "#141218",
+        "#211e27",
+        "#302b38",
+        "#1c1922",
+        "#e9e0f0",
+        "#c2b8ce",
+        "#494252",
+        "#d0bcff",
+        "#dfceff",
+        "#4f3e6b",
+        "#f1e8ff",
     ),
     "tokyo-night": Theme(
         "tokyo-night",
@@ -288,7 +342,7 @@ def _build_palette(theme: Theme) -> QPalette:
         QPalette.ColorRole.Text: theme.text,
         QPalette.ColorRole.Button: theme.surface,
         QPalette.ColorRole.ButtonText: theme.text,
-        QPalette.ColorRole.BrightText: theme.selected_text,
+        QPalette.ColorRole.BrightText: theme.on_primary,
         QPalette.ColorRole.Link: theme.accent,
         QPalette.ColorRole.Highlight: theme.selection,
         QPalette.ColorRole.HighlightedText: theme.selected_text,
@@ -318,273 +372,276 @@ def _build_stylesheet(
     *, interface_font_size: int = 10, editor_font_size: float = 12,
 ) -> str:
     window_background = _with_opacity(theme.window, background_opacity)
-    surface_background = _with_opacity(theme.surface, background_opacity)
-    elevated_background = _with_opacity(theme.elevated, background_opacity)
+    container = _with_opacity(theme.surface_container, background_opacity)
+    container_high = _with_opacity(theme.surface_container_high, background_opacity)
+    toolbar_hover = _blend(theme.surface_container_high, theme.accent, 0.16)
     editor_background = _with_opacity(theme.editor, background_opacity)
-    editor_border = theme.border
     body_font_stack = ", ".join(f'"{family}"' for family in BODY_FONT_FAMILIES)
     chevron = (Path(__file__).with_name("assets") / "chevron-down.svg").as_posix()
     return f"""
-QMainWindow {{
-    background: transparent;
-}}
 QWidget {{
     color: {theme.text};
     font-family: {body_font_stack};
     font-size: {interface_font_size}pt;
 }}
-QDialog {{
-    background: {theme.window};
-}}
-QScrollArea#appearanceScroll, QWidget#appearanceContent {{
-    background: {theme.window};
-    border: 0;
-}}
-QFrame#appearanceSection {{
-    background: {theme.surface};
-    border: 1px solid {theme.border};
-    border-radius: 10px;
-}}
-QLabel#appearanceSectionTitle {{
-    font-weight: 600;
-}}
-QLabel#appearanceHint {{
-    color: {theme.muted};
-}}
-QDialog#appearanceDialog QSpinBox, QDialog#appearanceDialog QComboBox {{
-    background: {theme.editor};
-}}
-QDialog#appearanceDialog QToolButton {{
-    background: {theme.elevated};
-    border-color: {theme.border};
-    padding: 7px 14px;
-}}
-QDialog#appearanceDialog QToolButton:hover {{
-    background: {theme.selection};
-    border-color: {theme.accent};
+QMainWindow {{ background: transparent; }}
+QMainWindow::separator {{ background: {window_background}; width: 8px; height: 8px; }}
+QDialog {{ background: {theme.window}; }}
+QWidget#editorShell {{ background: {window_background}; }}
+QWidget#documentHeader {{
+    background: {container};
+    border-top-left-radius: 24px;
+    border-top-right-radius: 24px;
 }}
 QLabel#documentTitle {{
-    font-size: {interface_font_size + 2}pt;
+    font-size: {interface_font_size + 10}pt;
     font-weight: 600;
 }}
-QLabel#appearanceTitle {{
-    font-size: {interface_font_size + 5}pt;
+QLabel#documentState {{ color: {theme.muted}; }}
+QLabel#documentState[dirty="true"] {{
+    color: {theme.accent};
     font-weight: 600;
 }}
-QLabel#documentState, QLabel#documentStats {{
-    color: {theme.muted};
+QLabel#documentStats {{ color: {theme.muted}; }}
+QLabel#documentIcon {{
+    background: {theme.primary_container};
+    border-radius: 16px;
 }}
-QPushButton#saveButton {{
-    background: {theme.selection};
-    color: {theme.selected_text};
-    border-color: {theme.border};
-    padding-left: 14px;
-    padding-right: 14px;
-}}
-QPushButton#saveButton:hover {{
-    background: {theme.selection};
-    border-color: {theme.accent};
-}}
-QPushButton#chooseAlternativeButton {{
-    background: {elevated_background};
-    color: {theme.text};
-    border-color: {theme.border};
-    padding-right: 24px;
-}}
-QComboBox QAbstractItemView {{
-    background: {theme.elevated};
-    selection-background-color: {theme.selection};
-    selection-color: {theme.selected_text};
-}}
-QWidget#editorShell {{
+QMenuBar#documentMenuBar {{
     background: {window_background};
-}}
-QMenuBar {{
-    background: {window_background};
-    color: {theme.text};
     border: 0;
-    padding: 2px 12px;
+    spacing: 5px;
+    padding: 8px 12px;
 }}
-QMenuBar::item {{
-    background: transparent;
-    border-radius: 6px;
-    padding: 5px 9px;
+QMenuBar#documentMenuBar::item {{
+    background: {container};
+    color: {theme.text};
+    border-radius: 14px;
+    font-weight: 600;
+    padding: 7px 14px;
 }}
-QMenuBar::item:selected {{
-    background: {elevated_background};
+QMenuBar#documentMenuBar::item:selected {{
+    background: {container_high};
+}}
+QMenuBar#documentMenuBar::item:pressed {{
+    background: {theme.primary_container};
+    border-radius: 10px;
 }}
 QMenu {{
-    background: {elevated_background};
-    color: {theme.text};
+    background: {theme.elevated};
     border: 1px solid {theme.border};
-    border-radius: 8px;
-    padding: 6px;
+    border-radius: 20px;
+    padding: 8px;
 }}
 QMenu::item {{
-    border-radius: 6px;
-    padding: 7px 30px 7px 12px;
-}}
-QMenu::item:selected {{
-    background: {theme.selection};
-    color: {theme.selected_text};
-}}
-QMenu::item:disabled {{
-    color: {theme.muted};
-}}
-QMenu::separator {{
-    background: {theme.border};
-    height: 1px;
-    margin: 5px 8px;
-}}
-QToolBar {{
     background: transparent;
+    border-radius: 12px;
+    padding: 9px 36px 9px 16px;
+}}
+QMenu::item:selected {{ background: {theme.primary_container}; }}
+QMenu::item:checked {{ font-weight: 600; }}
+QMenu::item:disabled {{ color: {theme.muted}; }}
+QMenu::separator {{ background: {theme.border}; height: 1px; margin: 5px 10px; }}
+QToolBar#navigationRail {{
+    background: {container};
     border: 0;
-    border-bottom: 1px solid {theme.border};
+    spacing: 4px;
+    padding: 10px 4px;
+}}
+QWidget#railContent {{ background: transparent; }}
+QToolButton#newDocumentFab {{
+    background: {theme.primary_container};
+    border: 1px solid transparent;
+    border-radius: 18px;
+    padding: 0;
+}}
+QToolButton#newDocumentFab:focus {{ border-color: {theme.accent}; }}
+QToolButton#newDocumentFab:hover {{ background: {theme.selection}; border-radius: 16px; }}
+QToolButton#newDocumentFab:pressed {{ background: {container_high}; border-radius: 28px; }}
+QToolBar#formattingToolbar {{
+    background: {container_high};
+    border: 0;
+    border-bottom-left-radius: 24px;
+    border-bottom-right-radius: 24px;
     spacing: 3px;
-    padding: 2px 0 8px 0;
+    padding: 6px 10px;
 }}
-QToolBar::separator {{
-    background: {theme.border};
-    width: 1px;
-    margin: 7px 6px;
-}}
+QToolBar::separator {{ background: {theme.border}; width: 1px; margin: 10px 7px; }}
 QToolButton {{
     background: transparent;
-    color: {theme.text};
     border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 7px;
+    border-radius: 16px;
+    padding: 9px;
 }}
-QToolButton:hover {{
-    background: {elevated_background};
-    border-color: {theme.border};
-}}
-QToolButton:focus {{
-    border-color: {theme.accent};
-}}
-QToolButton[popupMode="2"] {{
-    padding-right: 16px;
+QToolButton:hover {{ background: {container_high}; }}
+QToolButton:focus {{ border: 1px solid {theme.accent}; }}
+QToolButton:pressed {{ background: {theme.primary_container}; border-radius: 12px; }}
+QToolButton:checked {{ background: {theme.primary_container}; color: {theme.text}; }}
+QToolButton[tonal="true"] {{ background: {container_high}; }}
+QToolButton[tonal="true"]:hover {{ background: {theme.primary_container}; }}
+QToolButton:disabled, QPushButton:disabled {{ color: {theme.muted}; }}
+QToolButton[popupMode="2"] {{ padding-right: 24px; }}
+QToolButton#headingButton {{
+    background: {theme.elevated};
+    border-radius: 16px;
+    padding-left: 12px;
+    padding-right: 24px;
 }}
 QToolButton#qt_toolbar_ext_button {{
-    padding: 0;
-    border: 0;
+    background: {container_high}; border-radius: 12px;
+    padding: 4px; border: 0; min-width: 24px; min-height: 24px;
 }}
+QToolBar#formattingToolbar QToolButton:enabled:hover {{ background: {toolbar_hover}; }}
+QToolBar#formattingToolbar QToolButton:enabled:checked:hover {{ background: {theme.selection}; }}
+QToolBar#formattingToolbar QToolButton:enabled:pressed {{ background: {theme.primary_container}; }}
 QToolButton::menu-indicator, QPushButton::menu-indicator {{
     image: url("{chevron}");
     width: 12px;
     height: 12px;
     subcontrol-position: right center;
-    right: 5px;
+    right: 9px;
 }}
-QToolButton:pressed, QToolButton:checked {{
-    background: {theme.selection};
-    color: {theme.selected_text};
-    border-color: {theme.accent};
+QPushButton {{
+    background: {container_high};
+    border: 1px solid transparent;
+    border-radius: 20px;
+    padding: 10px 18px;
+    font-weight: 600;
 }}
-QToolButton:disabled {{
-    color: {theme.muted};
+QPushButton:hover {{ background: {theme.primary_container}; }}
+QPushButton:focus {{ border-color: {theme.accent}; }}
+QPushButton:pressed {{ background: {theme.selection}; border-radius: 14px; }}
+QPushButton#saveButton {{
+    background: {theme.accent};
+    color: {theme.on_primary};
+    border-radius: 22px;
+    padding: 12px 24px;
 }}
-QLabel#brandLabel {{
-    color: {theme.text};
-    font-size: {interface_font_size + 3}pt;
-    font-weight: 700;
-    padding: 0 7px 0 2px;
+QPushButton#saveButton:hover {{ background: {theme.accent_hover}; }}
+QPushButton#saveButton:pressed {{ border-radius: 14px; }}
+QPushButton#exportButton {{
+    background: {theme.primary_container};
+    border: 1px solid transparent;
+    padding-right: 28px;
+    border-radius: 20px;
 }}
+QPushButton#exportButton[compact="true"], QPushButton#saveButton[compact="true"] {{
+    padding: 10px;
+    border-radius: 14px;
+}}
+QPushButton#exportButton[compact="true"]::menu-indicator {{ image: none; width: 0; }}
 QTextEdit#editor {{
     background: {editor_background};
     color: {theme.text};
-    border: 1px solid {editor_border};
-    border-radius: 12px;
-    padding: 32px 36px;
+    border: 1px solid {theme.border};
+    border-radius: 28px;
+    padding: 28px 32px;
     font-size: {editor_font_size}pt;
     selection-background-color: {theme.selection};
     selection-color: {theme.selected_text};
 }}
 QTextEdit#editor:focus {{
-    border-color: {editor_border};
+    border-color: {theme.border};
 }}
 QWidget#findBar, QWidget#alternativesBar {{
-    background: {surface_background};
-    border: 1px solid {theme.border};
-    border-radius: 7px;
+    background: {container};
+    border: 0;
+    border-radius: 22px;
+}}
+QLabel#currentAlternative {{ color: {theme.accent}; font-weight: 600; }}
+QPushButton#chooseAlternativeButton {{
+    background: {theme.primary_container}; padding-right: 30px;
 }}
 QLineEdit, QSpinBox, QComboBox {{
-    background: {editor_background};
-    color: {theme.text};
+    background: {container};
     border: 1px solid {theme.border};
-    border-radius: 6px;
-    padding: 7px 10px;
+    border-radius: 14px;
+    padding: 10px 14px;
     selection-background-color: {theme.selection};
     selection-color: {theme.selected_text};
 }}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
-    border-color: {theme.accent};
-}}
-QComboBox {{
-    padding-right: 28px;
-}}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {theme.accent}; }}
+QLineEdit#findInput {{ background: {theme.editor}; border-color: transparent; }}
+QLineEdit#findInput:focus {{ border-color: {theme.accent}; }}
+QComboBox {{ padding-right: 32px; }}
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 24px;
+    width: 28px;
     border: 0;
     background: transparent;
 }}
-QComboBox::down-arrow {{
-    image: url("{chevron}");
-    width: 12px;
-    height: 12px;
-}}
-QPushButton {{
-    background: {elevated_background};
-    color: {theme.text};
+QComboBox::down-arrow {{ image: url("{chevron}"); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{
+    background: {theme.elevated};
     border: 1px solid {theme.border};
-    border-radius: 6px;
-    padding: 7px 12px;
-}}
-QPushButton:hover {{
-    background: {theme.selection};
-    color: {theme.selected_text};
-    border-color: {theme.accent};
-}}
-QPushButton:focus {{
-    border-color: {theme.accent};
-}}
-QPushButton:pressed {{
-    background: {theme.accent};
+    selection-background-color: {theme.primary_container};
+    selection-color: {theme.text};
+    padding: 6px;
 }}
 QStatusBar {{
     background: {window_background};
     color: {theme.muted};
-    border-top: 1px solid {theme.border};
-    padding: 2px 16px;
-}}
-QStatusBar::item {{
     border: 0;
+    padding: 4px 18px;
 }}
-QScrollBar:vertical {{
-    background: transparent;
-    width: 12px;
-    margin: 5px 2px;
+QStatusBar::item {{ border: 0; }}
+QWidget#zoomControl {{ background: {container}; border-radius: 20px; }}
+QToolButton#zoomValue {{
+    color: {theme.accent};
+    font-weight: 600;
+    min-width: {round(interface_font_size * 3.6)}px;
 }}
-QScrollBar::handle:vertical {{
-    background: {theme.border};
-    border-radius: 4px;
-    min-height: 30px;
+QLabel#findCount {{ color: {theme.muted}; }}
+QDockWidget#outlineDock {{ background: {window_background}; color: {theme.muted}; border: 0; }}
+QWidget#outlineBackdrop {{ background: {window_background}; }}
+QWidget#outlinePanel {{ background: {container}; border-radius: 24px; }}
+QLabel#outlineTitle {{ font-size: {interface_font_size + 6}pt; font-weight: 600; }}
+QLabel#outlineHint {{ color: {theme.muted}; }}
+QTreeWidget#outlineTree {{ background: transparent; border: 0; outline: 0; }}
+QTreeWidget#outlineTree::item {{ padding: 10px 8px; border-radius: 12px; }}
+QTreeWidget#outlineTree::item:hover {{ background: {container_high}; }}
+QTreeWidget#outlineTree::item:selected {{
+    background: {theme.primary_container}; color: {theme.text};
 }}
-QScrollBar::handle:vertical:hover {{
-    background: {theme.muted};
+QTreeWidget#outlineTree::item:focus {{ border: 1px solid {theme.accent}; }}
+QScrollArea#appearanceScroll, QWidget#appearanceContent {{ background: transparent; border: 0; }}
+QFrame#appearanceSection {{
+    background: {container};
+    border: 0;
+    border-radius: 24px;
 }}
+QLabel#appearanceTitle {{ font-size: {interface_font_size + 14}pt; font-weight: 600; }}
+QLabel#appearanceSectionTitle {{ font-size: {interface_font_size + 2}pt; font-weight: 600; }}
+QLabel#appearanceHint {{ color: {theme.muted}; }}
+QFrame#typePreview {{ background: {theme.editor}; border-radius: 18px; }}
+QLabel#previewEyebrow {{ color: {theme.accent}; font-weight: 600; }}
+QDialog#appearanceDialog QSpinBox, QDialog#appearanceDialog QComboBox {{
+    background: {theme.editor};
+}}
+QDialog#appearanceDialog QToolButton {{
+    background: {theme.primary_container}; border-radius: 16px;
+}}
+QDialog#appearanceDialog QToolButton:hover {{ background: {theme.selection}; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 14px 2px; }}
+QScrollBar::handle:vertical {{ background: {theme.border}; border-radius: 3px; min-height: 36px; }}
+QScrollBar::handle:vertical:hover {{ background: {theme.muted}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-    background: transparent;
-    border: 0;
+    background: transparent; border: 0;
+}}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px 14px; }}
+QScrollBar::handle:horizontal {{ background: {theme.border}; border-radius: 3px; min-width: 36px; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+    background: transparent; border: 0;
 }}
 QToolTip {{
-    background: {elevated_background};
+    background: {theme.elevated};
     color: {theme.text};
     border: 1px solid {theme.border};
-    padding: 5px;
+    border-radius: 8px;
+    padding: 8px 12px;
 }}
 """
 
@@ -593,6 +650,9 @@ def apply_theme(
     app: QApplication, preference: str, background_opacity: float = 1.0,
     *, interface_font_size: int = 10, editor_font_size: float = 12,
 ) -> str:
+    if not app.property("nickelMaterialStyle"):
+        app.setStyle(MaterialStyle())
+        app.setProperty("nickelMaterialStyle", True)
     theme = resolve_theme(app, preference)
     font = QFont(app.font())
     font.setFamilies(list(BODY_FONT_FAMILIES))

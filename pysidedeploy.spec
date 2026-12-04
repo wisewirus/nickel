@@ -1,8 +1,8 @@
 [app]
 
-# Application name and project layout.
-title = Nickel
-project_dir = .
+# Scan the app sources for Qt modules and QML.
+title = nickel
+project_dir = src/nickel
 input_file = src/nickel/__main__.py
 exec_directory = dist
 project_file =
@@ -33,7 +33,8 @@ plugins =
 
 macos.permissions =
 mode = onefile
-extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --include-data-dir=src/nickel/assets=nickel/assets
+# QtPrintSupport handles export. Skip the separate PDF image reader.
+extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --include-data-dir=src/nickel/assets=nickel/assets --noinclude-dlls=*/imageformats/*qpdf*
 
 [buildozer]
 

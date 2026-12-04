@@ -5,7 +5,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -18,7 +18,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
+    QDockWidget,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -30,6 +32,8 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QToolBar,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -50,9 +54,15 @@ from nickel.icons import COMMAND_ICONS, line_icon
 from nickel.models import DocumentSession
 from nickel.pdf_export import PdfExporter, PdfExportError
 from nickel.recovery import RecoveryRecord, RecoveryService
+from nickel.tables import TABLE_ALIGNMENTS
 from nickel.theme import THEME_CHOICES, THEMES, Theme, apply_theme, apply_theme_stylesheet
 from nickel.typography import BODY_FONT_FAMILIES
-from nickel.widgets import ElidedLabel, SmoothSlider
+from nickel.widgets import ElidedLabel, RailButton, SmoothSlider
+
+_TABLE_ALIGNMENT_COMMANDS = tuple(f"table.align_{key}" for key in TABLE_ALIGNMENTS)
+_TABLE_EDIT_COMMANDS = (
+    "table.add_row", "table.add_column", "table.delete_row", "table.delete_column",
+)
 
 
 class MainWindow(QMainWindow):
@@ -69,6 +79,10 @@ class MainWindow(QMainWindow):
         self.pdf_exporter = PdfExporter()
         self.settings = QSettings()
         self.session = DocumentSession()
+        self._launch_directory = Path.home()
+        if initial_path is not None and initial_path.is_dir():
+            self._launch_directory = initial_path.resolve()
+            initial_path = None
         self._loading = False
         self.theme_preference = "system"
         self.background_opacity = 100
@@ -78,7 +92,7 @@ class MainWindow(QMainWindow):
         self.zoom_percent = 100
         self._zoom_timer = QTimer(self)
         self._zoom_timer.setSingleShot(True)
-        self._zoom_timer.setInterval(16)
+        self._zoom_timer.setInterval(32)
         self._zoom_timer.timeout.connect(self._apply_zoom)
         self._opacity_timer = QTimer(self)
         self._opacity_timer.setSingleShot(True)
@@ -96,11 +110,15 @@ class MainWindow(QMainWindow):
         self.editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.find_bar = self._create_find_bar()
-        self.setCentralWidget(self._create_editor_shell())
+        self.editor_shell = self._create_editor_shell()
+        self.setCentralWidget(self.editor_shell)
         self.action_registry = ActionRegistry(self, self._command_callbacks())
         self._create_menus()
         self._create_toolbar()
+        self._create_outline()
+        self._create_navigation_rail()
         self._create_status_bar()
+        self.editor_shell.installEventFilter(self)
         self._create_escape_action()
         self._connect_signals()
         self._restore_settings()
@@ -117,18 +135,29 @@ class MainWindow(QMainWindow):
         shell.setObjectName("editorShell")
         outer = QVBoxLayout(shell)
         self.editor_shell_layout = outer
-        outer.setContentsMargins(20, 14, 20, 16)
+        outer.setContentsMargins(24, 12, 24, 12)
         outer.setSpacing(12)
-        header = QWidget(shell)
+        chrome = QWidget(shell)
+        self.document_tools_layout = QVBoxLayout(chrome)
+        self.document_tools_layout.setContentsMargins(0, 0, 0, 0)
+        self.document_tools_layout.setSpacing(0)
+        header = QWidget(chrome)
+        header.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.document_header = header
         header.setObjectName("documentHeader")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(4, 0, 4, 0)
-        header_layout.setSpacing(12)
+        header_layout.setContentsMargins(16, 14, 16, 14)
+        header_layout.setSpacing(10)
         self.document_icon = QLabel(header)
         self.document_icon.setObjectName("documentIcon")
+        self.document_icon.setFixedSize(48, 48)
+        self.document_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addWidget(self.document_icon)
-        titles = QVBoxLayout()
-        titles.setSpacing(2)
+        title_container = QWidget(header)
+        title_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        titles = QVBoxLayout(title_container)
+        titles.setContentsMargins(0, 0, 0, 0)
+        titles.setSpacing(4)
         self.document_title = ElidedLabel(header)
         self.document_title.setText("Untitled")
         self.document_title.setObjectName("documentTitle")
@@ -136,29 +165,223 @@ class MainWindow(QMainWindow):
         self.document_title.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
-        self.document_state = QLabel("Ready to write", header)
+        self.document_state = ElidedLabel(header)
+        self.document_state.setText("New document")
         self.document_state.setObjectName("documentState")
         titles.addWidget(self.document_title)
         titles.addWidget(self.document_state)
-        header_layout.addLayout(titles, 1)
+        header_layout.addWidget(title_container, 1)
         open_button = self._icon_button("open", "Open document", header)
+        open_button.setProperty("tonal", True)
         open_button.clicked.connect(self.open_document)
-        save_button = QPushButton("Save", header)
-        save_button.setObjectName("saveButton")
-        save_button.setProperty("nickelIcon", "save")
-        save_button.setIconSize(QSize(16, 16))
-        save_button.clicked.connect(self.save_document)
-        self.appearance_button = self._icon_button("settings", "Appearance", header)
-        self.appearance_button.setObjectName("appearanceButton")
-        self.appearance_button.clicked.connect(self.show_appearance)
-        header_layout.addWidget(self.appearance_button)
+        self.save_button = QPushButton("Save", header)
+        self.save_button.setObjectName("saveButton")
+        self.save_button.setProperty("nickelIcon", "save")
+        self.save_button.setIconSize(QSize(18, 18))
+        self.save_button.setAccessibleName("Save document")
+        self.save_button.setToolTip("Save document")
+        self.save_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.save_button.clicked.connect(self.save_document)
+        self.export_button = QPushButton("Export", header)
+        self.export_button.setObjectName("exportButton")
+        self.export_button.setProperty("nickelIcon", "export")
+        self.export_button.setIconSize(QSize(18, 18))
+        self.export_button.setAccessibleName("Export document")
+        self.export_button.setToolTip("Export document")
+        self.export_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        export_menu = QMenu(self.export_button)
+        export_menu.addAction("Export as PDF…", self.export_pdf)
+        export_menu.addAction("Export current versions as Markdown…", self.export_active_markdown)
+        self.export_button.setMenu(export_menu)
         header_layout.addWidget(open_button)
-        header_layout.addWidget(save_button)
-        outer.addWidget(header)
+        header_layout.addWidget(self.export_button)
+        header_layout.addWidget(self.save_button)
+        self.document_tools_layout.addWidget(header)
+        outer.addWidget(chrome)
         outer.addWidget(self._create_alternatives_bar())
         outer.addWidget(self.editor, 1)
         outer.addWidget(self.find_bar)
         return shell
+
+    def _create_navigation_rail(self) -> None:
+        rail = QToolBar("Navigation", self)
+        rail.setObjectName("navigationRail")
+        rail.setMovable(False)
+        rail.setFloatable(False)
+        rail.setAllowedAreas(Qt.ToolBarArea.LeftToolBarArea)
+        rail.setOrientation(Qt.Orientation.Vertical)
+        rail.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        content = QWidget(rail)
+        content.setObjectName("railContent")
+        content.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 4)
+        column.setSpacing(4)
+        new_button = self._icon_button("plus", "New document", content)
+        new_button.setObjectName("newDocumentFab")
+        new_button.setIconSize(QSize(24, 24))
+        new_button.setFixedSize(52, 52)
+        new_button.clicked.connect(self.new_document)
+        column.addWidget(new_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addSpacing(8)
+        self.write_button = RailButton("write", "Write", content)
+        self.write_button.setCheckable(True)
+        self.write_button.setChecked(True)
+        self.write_button.clicked.connect(self._show_writing_space)
+        column.addWidget(self.write_button)
+        self.outline_button = RailButton("outline", "Outline", content)
+        self.outline_button.setCheckable(True)
+        self.outline_button.clicked.connect(lambda checked: self.outline_dock.setVisible(checked))
+        column.addWidget(self.outline_button)
+        self.versions_button = RailButton("versions", "Versions", content)
+        self.versions_button.setCheckable(True)
+        self.versions_button.clicked.connect(self._toggle_versions)
+        column.addWidget(self.versions_button)
+        column.addStretch(1)
+        self.appearance_button = RailButton("settings", "Appearance", content)
+        self.appearance_button.setObjectName("appearanceButton")
+        self.appearance_button.clicked.connect(self.show_appearance)
+        column.addWidget(self.appearance_button)
+        rail.addWidget(content)
+        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, rail)
+        self.outline_dock.visibilityChanged.connect(self._outline_visibility_changed)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if watched is self.centralWidget() and event.type() == QEvent.Type.Resize:
+            self._update_responsive_layout()
+        return super().eventFilter(watched, event)
+
+    def _update_responsive_layout(self) -> None:
+        # Base breakpoints on the text size as well as the space left by the outline.
+        compact_rail = self.width() < 1000 + max(0, self.interface_font_size - 10) * 20
+        for button in (
+            self.write_button, self.outline_button, self.versions_button, self.appearance_button,
+        ):
+            button.set_compact(compact_rail)
+        compact = self.editor_shell.width() < 700 + (self.interface_font_size - 10) * 24
+        self.document_icon.setVisible(not compact)
+        gutter = 12 if compact else 24
+        self.editor_shell_layout.setContentsMargins(gutter, 12, gutter, 12)
+        for file_button, text in ((self.save_button, "Save"), (self.export_button, "Export")):
+            file_button.setText("" if compact else text)
+            if file_button.property("compact") != compact:
+                file_button.setProperty("compact", compact)
+                file_button.style().unpolish(file_button)
+                file_button.style().polish(file_button)
+        self.current_alternative_label.setVisible(not compact)
+        self.rename_alternative_button.setVisible(not compact)
+        self.remove_alternative_button.setVisible(not compact)
+        self.alternative_more_button.setVisible(compact)
+
+    def _show_writing_space(self) -> None:
+        self.outline_dock.hide()
+        self._hide_alternatives()
+        self.write_button.setChecked(True)
+        self.editor.setFocus()
+
+    def _toggle_versions(self) -> None:
+        if self.alternatives_bar.isVisible():
+            self._hide_alternatives()
+        else:
+            self.show_alternatives()
+        self.versions_button.setChecked(self.alternatives_bar.isVisible())
+
+    def _create_outline(self) -> None:
+        self.outline_dock = QDockWidget("Document outline", self)
+        self.outline_dock.setObjectName("outlineDock")
+        self.outline_dock.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.outline_dock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
+        self.outline_dock.setTitleBarWidget(QWidget(self.outline_dock))
+        backdrop = QWidget(self.outline_dock)
+        backdrop.setObjectName("outlineBackdrop")
+        backdrop.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        backdrop_layout = QVBoxLayout(backdrop)
+        backdrop_layout.setContentsMargins(0, 0, 0, 0)
+        panel = QFrame(backdrop)
+        panel.setObjectName("outlinePanel")
+        panel.setMinimumWidth(220)
+        column = QVBoxLayout(panel)
+        column.setContentsMargins(16, 20, 12, 16)
+        column.setSpacing(12)
+        title_row = QHBoxLayout()
+        title = QLabel("Outline", panel)
+        title.setObjectName("outlineTitle")
+        title_row.addWidget(title, 1)
+        close = self._icon_button("close", "Close outline", panel)
+        close.clicked.connect(self.outline_dock.hide)
+        title_row.addWidget(close)
+        column.addLayout(title_row)
+        self.outline_hint = QLabel("Your document, at a glance.", panel)
+        self.outline_hint.setObjectName("outlineHint")
+        self.outline_hint.setWordWrap(True)
+        column.addWidget(self.outline_hint)
+        self.outline_tree = QTreeWidget(panel)
+        self.outline_tree.setObjectName("outlineTree")
+        self.outline_tree.setAccessibleName("Document headings")
+        self.outline_tree.setHeaderHidden(True)
+        self.outline_tree.setRootIsDecorated(False)
+        self.outline_tree.setIndentation(12)
+        self.outline_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.outline_tree.itemClicked.connect(self._navigate_to_heading)
+        self.outline_tree.itemActivated.connect(self._navigate_to_heading)
+        column.addWidget(self.outline_tree, 1)
+        backdrop_layout.addWidget(panel)
+        self.outline_dock.setWidget(backdrop)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.outline_dock)
+        self.resizeDocks([self.outline_dock], [260], Qt.Orientation.Horizontal)
+        self.outline_dock.hide()
+        outline_action = self.outline_dock.toggleViewAction()
+        outline_action.setText("Document outline")
+        outline_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        self.addAction(outline_action)
+        self.view_menu.insertAction(self.view_menu.actions()[0], outline_action)
+        self.outline_timer = QTimer(self)
+        self.outline_timer.setSingleShot(True)
+        self.outline_timer.setInterval(180)
+        self.outline_timer.timeout.connect(self._refresh_outline)
+
+    def _outline_visibility_changed(self, visible: bool) -> None:
+        self.outline_button.setChecked(visible)
+        self.write_button.setChecked(not visible)
+        if visible:
+            self._refresh_outline()
+
+    def _refresh_outline(self) -> None:
+        if not self.outline_dock.isVisible():
+            return
+        self.outline_tree.clear()
+        block = self.editor.document().begin()
+        parents: list[tuple[int, QTreeWidgetItem]] = []
+        count = 0
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            if level:
+                item = QTreeWidgetItem([block.text() or "Untitled heading"])
+                item.setData(0, Qt.ItemDataRole.UserRole, QTextCursor(block))
+                item.setToolTip(0, f"Heading {level} · {block.text()}")
+                while parents and parents[-1][0] >= level:
+                    parents.pop()
+                if parents:
+                    parents[-1][1].addChild(item)
+                else:
+                    self.outline_tree.addTopLevelItem(item)
+                parents.append((level, item))
+                item.setExpanded(True)
+                count += 1
+            block = block.next()
+        self.outline_hint.setText(
+            f"{count} {'section' if count == 1 else 'sections'} in this document"
+            if count else "Add a heading to give your ideas a little structure."
+        )
+
+    def _navigate_to_heading(self, item: QTreeWidgetItem, column: int) -> None:
+        # QTextCursor tracks edits before a heading, even before the debounce fires.
+        cursor = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(cursor, QTextCursor):
+            return
+        self.editor.setTextCursor(cursor)
+        self.editor.ensureCursorVisible()
+        self.editor.setFocus()
 
     @staticmethod
     def _icon_button(name: str, label: str, parent: QWidget) -> QToolButton:
@@ -174,7 +397,7 @@ class MainWindow(QMainWindow):
 
     def _apply_icons(self, theme: Theme) -> None:
         icons = {name: line_icon(name, theme) for name in set(COMMAND_ICONS.values()) | {
-            "file", "settings", "rename", "close", "up", "down", "more",
+            "file", "settings", "rename", "close", "up", "down", "more", "write", "outline",
         }}
         for command_id, name in COMMAND_ICONS.items():
             action = self.action_registry.get(command_id)
@@ -182,19 +405,25 @@ class MainWindow(QMainWindow):
                 action.setIcon(icons[name])
                 shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
                 action.setToolTip(action.text() + (f" ({shortcut})" if shortcut else ""))
+        for action in self.findChildren(QAction):
+            name = action.property("nickelIcon")
+            if isinstance(name, str) and name in icons:
+                action.setIcon(icons[name])
         for button in self.findChildren(QAbstractButton):
             name = button.property("nickelIcon")
             if isinstance(name, str) and name in icons:
                 button.setIcon(icons[name])
+        self.save_button.setIcon(line_icon("save", theme, color=theme.on_primary))
         self.document_icon.setPixmap(icons["file"].pixmap(QSize(22, 22)))
 
     def _create_alternatives_bar(self) -> QWidget:
         self.alternatives_bar = QWidget(self)
         self.alternatives_bar.setObjectName("alternativesBar")
         row = QHBoxLayout(self.alternatives_bar)
-        row.setContentsMargins(10, 6, 10, 6)
-        row.setSpacing(6)
+        row.setContentsMargins(16, 8, 12, 8)
+        row.setSpacing(8)
         self.current_alternative_label = ElidedLabel(self.alternatives_bar)
+        self.current_alternative_label.setObjectName("currentAlternative")
         self.current_alternative_label.setTextFormat(Qt.TextFormat.PlainText)
         self.current_alternative_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -213,6 +442,7 @@ class MainWindow(QMainWindow):
         new = self._icon_button("plus", "New version", self.alternatives_bar)
         new.clicked.connect(self.new_alternative)
         rename = self._icon_button("rename", "Rename version", self.alternatives_bar)
+        self.rename_alternative_button = rename
         rename.clicked.connect(self._rename_alternative)
         self.remove_alternative_button = self._icon_button(
             "trash", "Remove version", self.alternatives_bar
@@ -222,6 +452,20 @@ class MainWindow(QMainWindow):
         row.addWidget(new)
         row.addWidget(rename)
         row.addWidget(self.remove_alternative_button)
+        self.alternative_more_button = self._icon_button(
+            "more", "More version actions", self.alternatives_bar
+        )
+        self.alternative_more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_menu = QMenu(self.alternative_more_button)
+        more_menu.addAction("Rename version…", self._rename_alternative)
+        self.remove_alternative_action = more_menu.addAction(
+            "Remove version", self._remove_alternative
+        )
+        self.alternative_more_button.setMenu(more_menu)
+        self.alternative_more_button.hide()
+        row.addWidget(self.alternative_more_button)
+        new.setProperty("tonal", True)
+        new.setToolTip("New version (Ctrl/Cmd+Alt+N)")
         self.close_alternatives_button = self._icon_button(
             "close", "Close paragraph alternatives", self.alternatives_bar
         )
@@ -249,6 +493,7 @@ class MainWindow(QMainWindow):
     def _hide_alternatives(self) -> None:
         self._alternatives_dismissed = True
         self.alternatives_bar.hide()
+        self.versions_button.setChecked(False)
         self.editor.setFocus()
 
     def _switch_alternative(self, index: int) -> None:
@@ -311,6 +556,7 @@ class MainWindow(QMainWindow):
         self.action_registry["edit.show_alternatives"].setEnabled(alternatives.can_create(cursor))
         frame = alternatives.current_frame(cursor)
         self.alternatives_bar.setVisible(frame is not None and not self._alternatives_dismissed)
+        self.versions_button.setChecked(frame is not None and not self._alternatives_dismissed)
         if frame is None:
             return
         value = alternatives.passage(frame)
@@ -323,29 +569,54 @@ class MainWindow(QMainWindow):
         )
         self.remove_alternative_button.setAccessibleName(self.remove_alternative_button.text())
         self.remove_alternative_button.setToolTip(self.remove_alternative_button.text())
+        self.remove_alternative_action.setText(self.remove_alternative_button.text())
 
     def _create_find_bar(self) -> QWidget:
         bar = QWidget(self)
         bar.setObjectName("findBar")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(8)
-        search_label = QLabel("Find", bar)
-        search_label.setObjectName("documentState")
-        layout.addWidget(search_label)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
         self.find_input = QLineEdit(bar)
+        self.find_input.setObjectName("findInput")
+        self.find_input.setAccessibleName("Search in this document")
         self.find_input.setClearButtonEnabled(True)
         self.find_input.setPlaceholderText("Search in this document")
+        search_icon = QAction(self.find_input)
+        search_icon.setProperty("nickelIcon", "search")
+        self.find_input.addAction(search_icon, QLineEdit.ActionPosition.LeadingPosition)
         layout.addWidget(self.find_input, 1)
-        previous = self._icon_button("up", "Previous match", bar)
-        next_button = self._icon_button("down", "Next match", bar)
+        self.find_count = QLabel(bar)
+        self.find_count.setObjectName("findCount")
+        self.find_count.setAccessibleName("Search results")
+        self.find_count.setText("")
+        self.find_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.find_count.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self.find_count, 0)
+        self.find_previous = self._icon_button("up", "Previous match (Shift+Enter)", bar)
+        self.find_next = self._icon_button("down", "Next match (Enter)", bar)
         close = self._icon_button("close", "Close search", bar)
-        previous.clicked.connect(lambda: self._find(backwards=True))
-        next_button.clicked.connect(lambda: self._find(backwards=False))
+        self.find_previous.clicked.connect(lambda: self._find(backwards=True))
+        self.find_next.clicked.connect(lambda: self._find(backwards=False))
         close.clicked.connect(self._hide_find)
         self.find_input.returnPressed.connect(lambda: self._find(backwards=False))
-        layout.addWidget(previous)
-        layout.addWidget(next_button)
+        previous_shortcut = QAction(self.find_input)
+        previous_shortcut.setShortcuts([QKeySequence("Shift+Return"), QKeySequence("Shift+Enter")])
+        previous_shortcut.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        previous_shortcut.triggered.connect(lambda: self._find(backwards=True))
+        self.find_input.addAction(previous_shortcut)
+        self.find_input.textChanged.connect(self._refresh_find_matches)
+        self.find_timer = QTimer(self)
+        self.find_timer.setSingleShot(True)
+        self.find_timer.setInterval(120)
+        self.find_timer.timeout.connect(self._refresh_find_matches)
+        self._find_matches: list[QTextCursor] = []
+        self.editor.textChanged.connect(self.find_timer.start)
+        self.editor.selectionChanged.connect(self._sync_find_count)
+        for button in (self.find_previous, self.find_next):
+            button.setEnabled(False)
+            button.setProperty("tonal", True)
+            layout.addWidget(button)
         layout.addWidget(close)
         bar.hide()
         return bar
@@ -402,6 +673,10 @@ class MainWindow(QMainWindow):
             "table.add_column": self.editor.add_table_column,
             "table.delete_row": self.editor.delete_table_row,
             "table.delete_column": self.editor.delete_table_column,
+            **{
+                f"table.align_{key}": partial(self.editor.set_table_alignment, alignment)
+                for key, alignment in TABLE_ALIGNMENTS.items()
+            },
             "view.zoom_in": lambda: self.set_zoom(self.zoom_percent + 10),
             "view.zoom_out": lambda: self.set_zoom(self.zoom_percent - 10),
             "view.zoom_reset": lambda: self.set_zoom(100),
@@ -413,6 +688,8 @@ class MainWindow(QMainWindow):
 
     def _create_menus(self) -> None:
         menu_bar = self.menuBar()
+        menu_bar.setNativeMenuBar(False)
+        menu_bar.setObjectName("documentMenuBar")
         file_menu = menu_bar.addMenu("&File")
         self._add_actions(file_menu, "file.new", "file.open")
         file_menu.addSeparator()
@@ -455,21 +732,21 @@ class MainWindow(QMainWindow):
         self._add_actions(
             alignment_menu, "format.align_left", "format.align_center", "format.align_right"
         )
+        alignment_menu.addSeparator()
+        self._add_actions(alignment_menu, *_TABLE_ALIGNMENT_COMMANDS)
         direction_menu = format_menu.addMenu("Text Direction")
         self._add_actions(
             direction_menu, "format.direction_ltr", "format.direction_rtl", "format.direction_auto"
         )
         self._add_actions(insert_menu, "insert.table", "insert.horizontal_rule")
         table_menu = insert_menu.addMenu("Table")
-        self._add_actions(
-            table_menu,
-            "table.add_row",
-            "table.add_column",
-            "table.delete_row",
-            "table.delete_column",
-        )
+        self._populate_table_menu(table_menu)
+        document_table_menu = menu_bar.addMenu("&Table")
+        self._populate_table_menu(document_table_menu)
+        self.table_menu_action = document_table_menu.menuAction()
 
         view_menu = menu_bar.addMenu("&View")
+        self.view_menu = view_menu
         appearance = view_menu.addAction("Appearance…")
         appearance.triggered.connect(self.show_appearance)
         zoom_menu = view_menu.addMenu("Zoom")
@@ -535,7 +812,7 @@ class MainWindow(QMainWindow):
             extension.setProperty("nickelIcon", "more")
             extension.setAccessibleName("More formatting tools")
             extension.setToolTip("More formatting tools")
-            extension.setIconSize(QSize(12, 12))
+            extension.setIconSize(QSize(18, 18))
 
         def add(command_id: str) -> None:
             action = self.action_registry[command_id]
@@ -544,16 +821,28 @@ class MainWindow(QMainWindow):
             if isinstance(button, QToolButton):
                 button.setAccessibleName(action.text())
 
+        def add_menu(icon: str, label: str, commands: tuple[str, ...]) -> QToolButton:
+            # Use a regular action so compact-window overflow retains the submenu.
+            action = QAction(label, toolbar)
+            action.setProperty("nickelIcon", icon)
+            menu = QMenu(toolbar)
+            self._add_actions(menu, *commands)
+            action.setMenu(menu)
+            toolbar.addAction(action)
+            button = toolbar.widgetForAction(action)
+            assert isinstance(button, QToolButton)
+            button.setAccessibleName(label)
+            button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            return button
+
         add("edit.undo")
         add("edit.redo")
         toolbar.addSeparator()
-        self.heading_button = self._icon_button("type", "Paragraph style", toolbar)
+        self.heading_button = add_menu(
+            "type", "Paragraph style", ("format.paragraph", *(f"format.h{i}" for i in range(1, 7)))
+        )
+        self.heading_button.setObjectName("headingButton")
         self.heading_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.heading_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        heading_menu = QMenu(self.heading_button)
-        self._add_actions(heading_menu, "format.paragraph", *(f"format.h{i}" for i in range(1, 7)))
-        self.heading_button.setMenu(heading_menu)
-        toolbar.addWidget(self.heading_button)
         toolbar.addSeparator()
         for command_id in ("format.bold", "format.italic", "format.strike", "format.inline_code"):
             add(command_id)
@@ -561,30 +850,32 @@ class MainWindow(QMainWindow):
         for command_id in ("format.bullet_list", "format.numbered_list", "format.blockquote"):
             add(command_id)
         toolbar.addSeparator()
-        for command_id in ("format.align_left", "format.align_center", "format.align_right"):
-            add(command_id)
-        toolbar.addSeparator()
-        for command_id in ("format.direction_ltr", "format.direction_rtl", "format.direction_auto"):
-            add(command_id)
+        for icon, label, commands in (
+            ("align-left", "Paragraph alignment", (
+                "format.align_left", "format.align_center", "format.align_right",
+            )),
+            ("direction-auto", "Text direction", (
+                "format.direction_ltr", "format.direction_rtl", "format.direction_auto",
+            )),
+        ):
+            add_menu(icon, label, commands)
         toolbar.addSeparator()
         add("format.link")
-        insert_button = self._icon_button("plus", "Insert", toolbar)
-        insert_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        insert_menu = QMenu(insert_button)
-        self._add_actions(
-            insert_menu, "format.code_block", "insert.table", "insert.horizontal_rule"
+        add_menu(
+            "plus", "Insert", ("format.code_block", "insert.table", "insert.horizontal_rule")
         )
-        insert_button.setMenu(insert_menu)
-        toolbar.addWidget(insert_button)
-        for command_id in ("table.add_row", "table.add_column"):
-            add(command_id)
+        table_button = add_menu("table", "Table", ())
+        self.table_toolbar_action = table_button.defaultAction()
+        table_menu = self.table_toolbar_action.menu()
+        assert isinstance(table_menu, QMenu)
+        self._populate_table_menu(table_menu)
         toolbar.addSeparator()
         add("edit.show_alternatives")
         spacer = QWidget(toolbar)
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
         add("edit.find")
-        self.editor_shell_layout.insertWidget(1, toolbar)
+        self.document_tools_layout.addWidget(toolbar)
 
     def _create_status_bar(self) -> None:
         self.document_stats = ElidedLabel(self)
@@ -596,9 +887,14 @@ class MainWindow(QMainWindow):
         self.statusBar().messageChanged.connect(
             lambda message: self.document_stats.setVisible(not bool(message))
         )
-        zoom_control = QWidget(self)
+        zoom_area = QWidget(self.statusBar())
+        zoom_layout = QVBoxLayout(zoom_area)
+        zoom_layout.setContentsMargins(0, 0, 0, 8)
+        zoom_control = QWidget(zoom_area)
+        zoom_control.setObjectName("zoomControl")
+        zoom_layout.addWidget(zoom_control)
         layout = QHBoxLayout(zoom_control)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(4, 0, 8, 0)
         layout.setSpacing(6)
         minus = self._icon_button("minus", "Zoom out", zoom_control)
         minus.setAccessibleName("Zoom out")
@@ -610,7 +906,7 @@ class MainWindow(QMainWindow):
         self.zoom_slider.setSingleStep(10)
         self.zoom_slider.setPageStep(25)
         self.zoom_slider.setValue(100)
-        self.zoom_slider.setFixedWidth(128)
+        self.zoom_slider.setFixedWidth(176)
         self.zoom_slider.setAccessibleName("Document zoom")
         self.zoom_slider.setToolTip("Zoom the writing area (50–200%)")
         self.zoom_slider.valueChanged.connect(self.set_zoom)
@@ -620,17 +916,14 @@ class MainWindow(QMainWindow):
         plus.setToolTip("Zoom in")
         plus.clicked.connect(lambda: self.set_zoom(self.zoom_percent + 10))
         self.zoom_value = QToolButton(zoom_control)
+        self.zoom_value.setObjectName("zoomValue")
         self.zoom_value.setText("100%")
         self.zoom_value.setToolTip("Reset zoom to 100% (Ctrl/Cmd+Shift+0)")
         self.zoom_value.setAccessibleName("Reset document zoom to 100 percent")
         self.zoom_value.clicked.connect(lambda: self.set_zoom(100))
         for widget in (minus, self.zoom_slider, plus, self.zoom_value):
             layout.addWidget(widget)
-        format_label = QLabel("Markdown", self)
-        format_label.setObjectName("documentState")
-        format_label.setToolTip("UTF-8 Markdown document")
-        self.statusBar().addPermanentWidget(format_label)
-        self.statusBar().addPermanentWidget(zoom_control)
+        self.statusBar().addPermanentWidget(zoom_area)
         self.editor.zoom_requested.connect(
             lambda steps: self.set_zoom(self.zoom_percent + steps * 10)
         )
@@ -688,6 +981,11 @@ class MainWindow(QMainWindow):
         for command_id in command_ids:
             menu.addAction(self.action_registry[command_id])
 
+    def _populate_table_menu(self, menu: QMenu) -> None:
+        self._add_actions(menu, *_TABLE_ALIGNMENT_COMMANDS)
+        menu.addSeparator()
+        self._add_actions(menu, *_TABLE_EDIT_COMMANDS)
+
     # Document lifecycle ------------------------------------------------
     def new_document(self) -> None:
         if not self._maybe_save_changes():
@@ -703,7 +1001,7 @@ class MainWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "Open Markdown",
-            str(self.session.path.parent if self.session.path else Path.home()),
+            str(self._document_directory()),
             "Markdown files (*.md *.markdown);;Text files (*.txt);;All files (*)",
         )
         if filename:
@@ -735,7 +1033,7 @@ class MainWindow(QMainWindow):
         return self._save_to_path(self.session.path)
 
     def save_document_as(self) -> bool:
-        default = self.session.path or Path.home() / "Untitled.md"
+        default = self.session.path or self._launch_directory / "Untitled.md"
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Save Markdown",
@@ -874,8 +1172,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Recovery draft restored; save to keep it", 6000)
 
     # PDF ---------------------------------------------------------------
+    def _document_directory(self) -> Path:
+        return self.session.path.parent if self.session.path else self._launch_directory
+
     def export_active_markdown(self) -> None:
-        source = self.session.path or Path.home() / "Untitled.md"
+        source = self.session.path or self._launch_directory / "Untitled.md"
         filename, _ = QFileDialog.getSaveFileName(
             self, "Export current paragraph versions",
             str(source.with_name(f"{source.stem}-current.md")), "Markdown files (*.md)",
@@ -899,11 +1200,10 @@ class MainWindow(QMainWindow):
 
     def export_pdf(self) -> None:
         default_name = (self.session.path.stem if self.session.path else "Untitled") + ".pdf"
-        directory = self.session.path.parent if self.session.path else Path.home()
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Export PDF",
-            str(directory / default_name),
+            str(self._document_directory() / default_name),
             "PDF files (*.pdf)",
         )
         if not filename:
@@ -923,28 +1223,64 @@ class MainWindow(QMainWindow):
         self.find_bar.show()
         if self.editor.textCursor().hasSelection():
             self.find_input.setText(self.editor.textCursor().selectedText())
+        self._refresh_find_matches()
         self.find_input.selectAll()
         self.find_input.setFocus()
 
     def _hide_find(self) -> None:
         self.find_bar.hide()
+        self.find_timer.stop()
+        self._find_matches.clear()
+        self.editor.set_search_matches([])
         self.editor.setFocus()
+
+    def _refresh_find_matches(self) -> None:
+        self.find_timer.stop()
+        if self.find_bar.isHidden():
+            return
+        query = self.find_input.text()
+        document = self.editor.document()
+        matches = []
+        if query:
+            match = document.find(query)
+            while not match.isNull():
+                matches.append(match)
+                match = document.find(query, match)
+        self._find_matches = matches
+        self.editor.set_search_matches(matches)
+        self._sync_find_count()
+
+    def _sync_find_count(self) -> None:
+        if self.find_bar.isHidden():
+            return
+        count = len(self._find_matches)
+        self.find_previous.setEnabled(bool(count))
+        self.find_next.setEnabled(bool(count))
+        if not self.find_input.text():
+            self.find_count.setText("")
+            return
+        cursor = self.editor.textCursor()
+        for index, match in enumerate(self._find_matches, 1):
+            if (match.selectionStart(), match.selectionEnd()) == (
+                cursor.selectionStart(), cursor.selectionEnd()
+            ):
+                self.find_count.setText(f"{index} of {count}")
+                return
+        self.find_count.setText(f"{count} {'match' if count == 1 else 'matches'}")
 
     def _find(self, *, backwards: bool) -> None:
         query = self.find_input.text()
         if not query:
             return
-        flags = QTextDocument.FindFlag.FindBackward if backwards else QTextDocument.FindFlag(0)
-        if self.editor.find(query, flags):
+        if self.find_timer.isActive():
+            self._refresh_find_matches()
+        if not self._find_matches:
             return
-        cursor = self.editor.textCursor()
-        cursor.movePosition(
-            QTextCursor.MoveOperation.End
-            if backwards
-            else QTextCursor.MoveOperation.Start
-        )
-        self.editor.setTextCursor(cursor)
-        self.editor.find(query, flags)
+        flags = QTextDocument.FindFlag.FindBackward if backwards else QTextDocument.FindFlag(0)
+        if not self.editor.find(query, flags):
+            self.editor.setTextCursor(self._find_matches[-1 if backwards else 0])
+            self.editor.ensureCursorVisible()
+        self._sync_find_count()
 
     def show_shortcuts(self) -> None:
         rows: list[str] = []
@@ -998,14 +1334,13 @@ class MainWindow(QMainWindow):
         self._sync_alternatives()
 
     def _sync_table_actions(self, in_table: bool) -> None:
-        for command_id in (
-            "table.add_row",
-            "table.add_column",
-            "table.delete_row",
-            "table.delete_column",
-        ):
-            self.action_registry[command_id].setEnabled(in_table)
+        self.table_toolbar_action.setVisible(in_table)
+        self.table_menu_action.setVisible(in_table)
+        self.action_registry["insert.table"].setEnabled(not in_table)
+        for command_id in _TABLE_ALIGNMENT_COMMANDS:
             self.action_registry[command_id].setVisible(in_table)
+        for command_id in (*_TABLE_ALIGNMENT_COMMANDS, *_TABLE_EDIT_COMMANDS):
+            self.action_registry[command_id].setEnabled(in_table)
 
     def _update_window_state(self) -> None:
         marker = "*" if self.session.dirty else ""
@@ -1014,12 +1349,18 @@ class MainWindow(QMainWindow):
         self.document_title.setToolTip(str(self.session.path or self.session.display_name))
         self.document_state.setText(
             "Unsaved changes" if self.session.dirty else
-            "Saved to this device" if self.session.path else "Ready to write"
+            "Saved to this device" if self.session.path else "New document"
         )
+        dirty = self.session.dirty
+        if self.document_state.property("dirty") != dirty:
+            self.document_state.setProperty("dirty", dirty)
+            self.document_state.style().unpolish(self.document_state)
+            self.document_state.style().polish(self.document_state)
         text = self.editor.toPlainText()
         words = len(text.split())
         self.document_stats.setText(f"{words} words    ·    {len(text)} characters")
         self.document_stats.setToolTip(self.document_stats.text())
+        self.outline_timer.start()
         self._sync_format_actions()
 
     def _restore_settings(self) -> None:
@@ -1131,7 +1472,9 @@ class MainWindow(QMainWindow):
 
     def _apply_zoom(self) -> None:
         self._zoom_timer.stop()
-        self._apply_editor_typography()
+        target_size = self.writing_font_size * self.zoom_percent / 100
+        if self.editor.font().pointSizeF() != target_size:
+            self._apply_editor_typography()
         if not self.zoom_slider.isSliderDown():
             self.settings.setValue("appearance/zoom_percent", self.zoom_percent)
 

@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QFont, QTextCursor, QTextDocument, QTextLayout, QTextOption
-from PySide6.QtWidgets import QToolBar
+from PySide6.QtWidgets import QMenu, QToolBar
 
 from nickel import alternatives
 from nickel.editor import MarkdownEditor
@@ -255,7 +255,7 @@ def test_toolbar_actions_preserve_selection_and_sync(qtbot, tmp_path, monkeypatc
     for command in ("format.align_left", "format.align_center", "format.align_right",
                     "format.direction_ltr", "format.direction_rtl", "format.direction_auto"):
         action = window.action_registry[command]
-        assert action in toolbar.actions()
+        assert any(action in menu.actions() for menu in toolbar.findChildren(QMenu))
         action.trigger()
         assert action.isChecked()
         assert window.editor.textCursor().selectedText() == "English"

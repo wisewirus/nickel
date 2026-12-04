@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from PySide6.QtGui import QTextCursor, QTextDocument, QTextFormat
+from PySide6.QtGui import QTextBlockFormat, QTextCursor, QTextDocument, QTextFormat
 
 HEADING_SCALES = (2.0, 1.67, 1.42, 1.25, 1.12, 1.04)
 
-BODY_FONT_FAMILY = "Outfit"
+BODY_FONT_FAMILY = "Google Sans 18pt"
 ARABIC_FONT_FAMILY = "Vazirmatn"
 BODY_FONT_FAMILIES = (
     BODY_FONT_FAMILY,
@@ -26,24 +26,31 @@ CODE_FONT_FAMILIES = (
 
 BUNDLED_FONT_FILES = (
     "CascadiaMono-Regular.ttf",
-    "Outfit-Regular.ttf",
-    "Outfit-SemiBold.ttf",
-    "Outfit-Bold.ttf",
+    "GoogleSans-Regular.ttf",
+    "GoogleSans-SemiBold.ttf",
+    "GoogleSans-Bold.ttf",
     "Vazirmatn-Regular.ttf",
 )
 
 
-def wrap_code_blocks(document: QTextDocument) -> None:
-    """Allow visual code wrapping without changing the Markdown's line breaks."""
-    # Qt imports fenced code as non-wrapping paragraphs, allowing a long line
-    # to shift the entire document horizontally, including ordinary prose.
+def set_code_block_padding(block_format: QTextBlockFormat, enabled: bool) -> None:
+    # Block margins inset every visual line, including continuations after wrapping.
+    block_format.setNonBreakableLines(False)
+    block_format.setLeftMargin(16 if enabled else 0)
+    block_format.setRightMargin(16 if enabled else 0)
+    block_format.setLineHeight(
+        115 if enabled else 100,
+        QTextBlockFormat.LineHeightTypes.ProportionalHeight.value,
+    )
+
+
+def style_code_blocks(document: QTextDocument) -> None:
+    """Pad code and let it wrap without changing the Markdown's line breaks."""
     block = document.begin()
     while block.isValid():
         block_format = block.blockFormat()
-        if (
-            block_format.hasProperty(QTextFormat.Property.BlockCodeFence)
-            and block_format.nonBreakableLines()
-        ):
-            block_format.setNonBreakableLines(False)
-            QTextCursor(block).setBlockFormat(block_format)
+        if block_format.hasProperty(QTextFormat.Property.BlockCodeFence):
+            set_code_block_padding(block_format, True)
+            if block_format != block.blockFormat():
+                QTextCursor(block).setBlockFormat(block_format)
         block = block.next()

@@ -598,6 +598,12 @@ def test_alternatives_can_close_reopen_and_finish_without_losing_text(
     window.remove_alternative_button.click()
     assert not window.alternatives_bar.isVisible()
     assert window.editor.markdown() == original
+    qtbot.keyClicks(window.editor, "Replacement paragraph.")
+    assert window.editor.markdown() == original.replace(
+        "Original paragraph.", "Replacement paragraph."
+    )
+    window.editor.undo()
+    assert window.editor.markdown() == original
     window.editor.undo()
     assert window.editor.markdown() == saved
     assert window.alternatives_bar.isVisible()

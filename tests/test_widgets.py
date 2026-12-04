@@ -19,6 +19,8 @@ def test_slider_direct_drag_and_keyboard(qtbot, reversed_track: bool) -> None:  
     with qtbot.waitSignal(slider.sliderReleased):
         qtbot.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(112, 14))
         assert slider.value() == 125
+        qtbot.mouseMove(slider, QPoint(114, 14))
+        assert slider._thumb_x() == 114
         qtbot.mouseMove(slider, QPoint(212, 14))
         assert slider.value() == (50 if reversed_track else 200)
         qtbot.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=QPoint(12, 14))

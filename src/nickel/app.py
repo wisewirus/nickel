@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(arguments)
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     app.setApplicationDisplayName("Nickel")
+    app.setDesktopFileName("nickel")
     legacy_organization = "wtype.local" if sys.platform == "darwin" else "WType"
     _migrate_legacy_settings(QSettings(), QSettings(legacy_organization, "WType"))
     application_font = QFont(_load_bundled_fonts(), 10)

@@ -3,7 +3,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtGui import QColor, QFont, QTextCursor, QTextDocument, QTextFormat
+from PySide6.QtGui import QColor, QFont, QTextCursor, QTextDocument
 
 from nickel.editor import MarkdownEditor
 from nickel.typography import BODY_FONT_FAMILY, CODE_FONT_FAMILY
@@ -37,6 +37,10 @@ def test_long_code_wraps_without_scrolling_prose_sideways(
         block = editor.document().begin().next().next()
         assert block.text() == code
         assert block.layout().lineCount() > 1
+        last_line = block.layout().lineAt(block.layout().lineCount() - 1)
+        assert last_line.textStart() + last_line.textLength() == block.length() - 1
+        assert block.layout().lineAt(0).x() > 0
+        assert last_line.x() > 0
         assert editor.markdown() == reference.toMarkdown(
             QTextDocument.MarkdownFeature.MarkdownDialectGitHub
         )
@@ -189,6 +193,7 @@ def test_code_uses_cascadia_mono_and_translucent_rectangles(
     background = QColor(96, 96, 96, 32)
     editor.set_code_background(background)
     editor.set_markdown("Plain `inline` text\n\n```python\nprint('fast')\n```\n")
+    editor.show()
     qapp.processEvents()
 
     inline_formats = editor.document().begin().layout().formats()
@@ -202,15 +207,58 @@ def test_code_uses_cascadia_mono_and_translucent_rectangles(
     block_formats = code_block.layout().formats()
     assert any(CODE_FONT_FAMILY in item.format.fontFamilies() for item in block_formats)
 
-    selections = editor.extraSelections()
-    assert len(selections) == 1
-    assert selections[0].format.boolProperty(
-        QTextFormat.Property.FullWidthSelection
-    )
-    assert selections[0].format.background().color() == background
-    assert selections[0].format.background().color().alpha() < 255
+    bounds = editor.document().documentLayout().blockBoundingRect(code_block)
+    image = editor.viewport().grab().toImage()
+    scale = image.devicePixelRatio()
+    y = round(bounds.center().y() * scale)
+    x = round((bounds.left() + 6) * scale)
+    assert image.pixelColor(x, y) != image.pixelColor(0, y)
     assert "`inline`" in editor.markdown()
     assert "```python\nprint('fast')\n```" in editor.markdown()
+
+
+def test_fences_keep_typed_and_pasted_code_literal(qtbot) -> None:  # type: ignore[no-untyped-def]
+    editor = MarkdownEditor()
+    qtbot.addWidget(editor)
+    editor.set_markdown("Introduction")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.keyClicks(editor, "```")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.keyClicks(editor, "---")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    clipboard = QMimeData()
+    clipboard.setText("# comment\n**literal**")
+    editor.insertFromMimeData(clipboard)
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.keyClicks(editor, "```")
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.keyClicks(editor, "After the code.")
+    assert editor.markdown().strip() == (
+        "Introduction\n\n```\n---\n# comment\n**literal**\n```\nAfter the code."
+    )
+    assert editor.textCursor().blockFormat().leftMargin() == 0
+
+
+@pytest.mark.parametrize("paste", [False, True])
+def test_table_after_code_keeps_its_header_and_fence(
+    qtbot, paste: bool,
+) -> None:  # type: ignore[no-untyped-def]
+    editor = MarkdownEditor()
+    qtbot.addWidget(editor)
+    markdown = "```py\nprint('token')\n```\n\n| Stage | Status |\n|---|---|\n| Done | Ready |\n"
+    if paste:
+        clipboard = QMimeData()
+        clipboard.setText(markdown)
+        editor.insertFromMimeData(clipboard)
+    else:
+        editor.set_markdown(markdown)
+    saved = editor.markdown()
+    assert "```py\nprint('token')\n```\n\n|Stage" in saved
+    editor.set_markdown(saved)
+    table = editor.document().rootFrame().childFrames()[0]
+    assert table.firstCursorPosition().block().text() == "Stage"
+    assert editor.markdown() == saved
 
 
 def test_insert_table_and_tab_at_last_cell_adds_row(qtbot) -> None:  # type: ignore[no-untyped-def]
