@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-          description: Release tag matching the project version, for example v1.0.0
+        description: Release tag matching the project version, for example v1.0.0
         required: true
         type: string
 
@@ -194,13 +194,13 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ./release/nickel_*_amd64.deb
-          test "$(command -v nickel)" = /usr/bin/nickel
-          test "$(nickel --version)" = "Nickel ${RELEASE_TAG#v}"
+          sudo apt-get install -y --no-install-recommends ./release/nickel-editor_*_amd64.deb
+          test "$(command -v nickel-editor)" = /usr/bin/nickel-editor
+          test "$(nickel-editor --version)" = "Nickel ${RELEASE_TAG#v}"
           test -f /usr/share/applications/nickel.desktop
-          test -f /usr/share/icons/hicolor/256x256/apps/nickel.png
+          test -f /usr/share/icons/hicolor/256x256/apps/nickel-editor.png
           status=0
-          QT_QPA_PLATFORM=offscreen timeout 8s nickel --wait || status=$?
+          QT_QPA_PLATFORM=offscreen timeout 8s nickel-editor --wait || status=$?
           test "$status" -eq 124
 
   publish:

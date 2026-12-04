@@ -124,11 +124,11 @@ Download the archive for your platform from the repository's **Releases** page:
 | Windows (x86-64) | `Nickel-<version>-windows-x86_64.zip` | Extract and open `nickel.exe` |
 | macOS (Apple silicon) | `Nickel-<version>-macos-arm64.zip` | Extract and move `Nickel.app` to Applications |
 | macOS (Intel) | `Nickel-<version>-macos-x86_64.zip` | Extract and move `Nickel.app` to Applications |
-| Debian 12 and Ubuntu 24.04 (64-bit Intel/AMD) | `nickel_<version>_amd64.deb` | Install with `sudo apt install ./nickel_<version>_amd64.deb` |
+| Debian 12 and Ubuntu 24.04 (64-bit Intel/AMD) | `nickel-editor_<version>_amd64.deb` | Install with `sudo apt install ./nickel-editor_<version>_amd64.deb` |
 | Linux (x86-64, portable) | `Nickel-<version>-linux-x86_64.tar.gz` | Extract and run `./nickel` |
 
-The Debian package installs `/usr/bin/nickel`, a desktop launcher, and its icon.
-After installing, open **Nickel** from the app menu or run `nickel`.
+The Debian package installs `/usr/bin/nickel-editor`, a desktop launcher, and its
+icon. After installing, open **Nickel** from the app menu or run `nickel-editor`.
 
 The downloadable applications are not currently code-signed. Windows and macOS
 may therefore show a security confirmation the first time Nickel is opened. Each

@@ -19,15 +19,15 @@ staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 
 install -d -m 0755 "$staging/DEBIAN"
-install -Dm755 "$binary" "$staging/usr/bin/nickel"
+install -Dm755 "$binary" "$staging/usr/bin/nickel-editor"
 install -Dm644 "$assets/nickel.desktop" "$staging/usr/share/applications/nickel.desktop"
-install -Dm644 "$assets/nickel.png" "$staging/usr/share/icons/hicolor/256x256/apps/nickel.png"
-doc="$staging/usr/share/doc/nickel"
+install -Dm644 "$assets/nickel.png" "$staging/usr/share/icons/hicolor/256x256/apps/nickel-editor.png"
+doc="$staging/usr/share/doc/nickel-editor"
 install -Dm644 "$project/LICENSE" "$doc/copyright"
 install -m 0644 "$project/src/nickel/assets"/OFL-*.txt "$doc/"
 
 cat > "$staging/DEBIAN/control" <<EOF
-Package: nickel
+Package: nickel-editor
 Version: $version
 Architecture: $architecture
 Maintainer: Nickel contributors <wisewirus@users.noreply.github.com>
@@ -47,4 +47,4 @@ EOF
 
 chmod 0755 "$staging"
 mkdir -p -- "$output"
-dpkg-deb --root-owner-group --build "$staging" "$output/nickel_${version}_${architecture}.deb"
+dpkg-deb --root-owner-group --build "$staging" "$output/nickel-editor_${version}_${architecture}.deb"
