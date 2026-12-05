@@ -34,11 +34,7 @@ plugins =
 macos.permissions =
 mode = onefile
 # QtPrintSupport handles export. Skip the separate PDF image reader.
-# The macOS virtual keyboard plugin requires a framework outside Qt Essentials.
-extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads
-    --include-data-dir=src/nickel/assets=nickel/assets
-    --noinclude-dlls=*/imageformats/*qpdf*
-    --noinclude-dlls=*/platforminputcontexts/libqtvirtualkeyboardplugin.dylib
+extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --include-data-dir=src/nickel/assets=nickel/assets --noinclude-dlls=*/imageformats/*qpdf*
 
 [buildozer]
 
